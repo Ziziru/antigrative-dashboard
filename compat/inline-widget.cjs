@@ -300,6 +300,53 @@ module.exports = function installAgPulseInlineWidget() {
   const attribute=(element,name,value)=>{if(value===null){if(element.hasAttribute(name))element.removeAttribute(name);}else if(element.getAttribute(name)!==String(value))element.setAttribute(name,String(value));};
   const style=(element,name,value)=>{if(element.style.getPropertyValue(name)!==value)element.style.setProperty(name,value);};
   const hidden=(element,value)=>{if(element.hidden!==value)element.hidden=value;};
+  function updateQuotaRing(svgNode,remaining,forecast,available){
+    if(!svgNode)return;
+    const solid=svgNode.querySelector('.ring-solid'),forecastEl=svgNode.querySelector('.ring-forecast'),usedEl=svgNode.querySelector('.ring-used');
+    if(!solid||!forecastEl||!usedEl)return;
+    if(!available||typeof remaining!=='number'||!Number.isFinite(remaining)){
+      style(svgNode,'--quota-ring-color','var(--pulse-ring)');
+      attribute(svgNode,'data-tone',null);
+      attribute(solid,'stroke-dasharray','0 200');attribute(solid,'stroke-dashoffset','0');
+      attribute(forecastEl,'stroke-dasharray','0 200');attribute(forecastEl,'stroke-dashoffset','0');
+      attribute(usedEl,'stroke-dasharray','100 200');attribute(usedEl,'stroke-dashoffset','0');
+      return;
+    }
+    const rem=Math.max(0,Math.min(1,remaining)),remPct=rem*100,usedPct=100-remPct;
+    const hasForecast=Boolean(forecast?.forecastReady&&typeof forecast.projectedRemaining==='number'&&Number.isFinite(forecast.projectedRemaining)&&forecast.projectedRemaining<rem-0.005);
+    const proj=hasForecast?Math.max(0,Math.min(rem,forecast.projectedRemaining)):rem,projPct=proj*100,forecastPct=Math.max(0,remPct-projPct);
+    const tone=rem<0.05?'danger':(rem<0.2||forecast?.willExhaust)?'warning':'ok';
+    const ringColor=tone==='danger'?'var(--pulse-danger)':tone==='warning'?'var(--pulse-warning)':'var(--pulse-ring)';
+    style(svgNode,'--quota-ring-color',ringColor);
+    attribute(svgNode,'data-tone',tone);
+    attribute(solid,'stroke-dasharray',projPct>0.2?`${projPct.toFixed(2)} 200`:'0 200');
+    attribute(solid,'stroke-dashoffset','0');
+    if(forecastPct<=0.4){
+      attribute(forecastEl,'stroke-dasharray','0 200');
+      attribute(forecastEl,'stroke-dashoffset','0');
+    }else{
+      const leadGap=projPct>0.2?Math.min(2.2,forecastPct*0.25):0;
+      const tailGap=usedPct>0.4?Math.min(2.0,forecastPct*0.2):0;
+      const start=projPct+leadGap,span=Math.max(0.6,forecastPct-leadGap-tailGap);
+      const dash=4.4,gap=3.2,pattern=[];
+      let left=span;
+      const firstDash=Math.min(dash,left);
+      pattern.push(firstDash.toFixed(2));
+      left-=firstDash;
+      while(left>gap+0.05){
+        pattern.push(gap.toFixed(2));
+        left-=gap;
+        const nextDash=Math.min(dash,left);
+        pattern.push(nextDash.toFixed(2));
+        left-=nextDash;
+      }
+      pattern.push('200');
+      attribute(forecastEl,'stroke-dasharray',pattern.join(' '));
+      attribute(forecastEl,'stroke-dashoffset',(-start).toFixed(2));
+    }
+    attribute(usedEl,'stroke-dasharray',usedPct>0.2?`${usedPct.toFixed(2)} 200`:'0 200');
+    attribute(usedEl,'stroke-dashoffset',(-remPct).toFixed(2));
+  }
   const GUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const visibleHostElement=element=>element.isConnected&&!element.closest('[hidden],[inert]')&&element.getClientRects().length>0&&getComputedStyle(element).visibility!=='hidden';
   const sidebarOwners=new WeakMap();
@@ -352,7 +399,7 @@ module.exports = function installAgPulseInlineWidget() {
     return css.display==='block'||css.display==='grid';
   }
   const effectivePlacement=found=>barPlacement.placement==='footer'&&canMountFooter(found)?'footer':'inline';
-  const INLINE_HOST_CSS='display:flex;align-items:center;flex:0 1 auto;min-width:0;max-width:min(100%,var(--pulse-native-room,100%));height:28px;margin:0 5px;position:relative;';
+  const INLINE_HOST_CSS='display:flex;align-items:center;flex:0 1 auto;min-width:0;max-width:min(100%,var(--pulse-native-room,100%));height:28px;margin:0 auto 0 5px;position:relative;';
   const FOOTER_HOST_CSS='display:flex;align-items:center;flex:0 0 auto;width:100%;min-width:0;max-width:100%;height:26px;margin:4px 0 0;padding:0;position:relative;box-sizing:border-box;';
   const CTX_SEGMENT_COLORS={
     chatMessages:'var(--pulse-accent)',
@@ -727,7 +774,7 @@ module.exports = function installAgPulseInlineWidget() {
     densityMotion=motion;node.dataset.motion='density';
     if(spring)node.dataset.motionKind='spring';
     const play=(element,frames,options={})=>{const animation=element.animate(frames,{duration,easing:useSpring?densitySpringEase:densityEase,...options});motion.animations.push(animation);return animation;};
-    const chipOrder=['speed','cache','context'];
+    const chipOrder=['speed','cache','context','five','week'];
     const chipStartX=new Map();
     if(useSpring){
       for(const [el,piece]of previous.pieces){
@@ -977,7 +1024,8 @@ module.exports = function installAgPulseInlineWidget() {
   // the pointer departs. Only keyboard-visible focus keeps a card engaged.
   // The explicit first-use action moves focus into language choices. Keep
   // that guided destination available until the user chooses or leaves it.
-  const cardEngaged=()=>Boolean(root?.activeElement?.matches(':focus-visible')||(guideOpened&&!guideDismissed&&cardName==='context'&&root?.activeElement?.matches('[data-language-choice]'))||node?.matches(':hover')||root?.querySelector('.card:not([hidden]):hover'));
+  const cardTarget=name=>(name==='five'||name==='week')?'context':name;
+  const cardEngaged=()=>Boolean(root?.activeElement?.matches(':focus-visible')||(guideOpened&&!guideDismissed&&cardTarget(cardName)==='context'&&root?.activeElement?.matches('[data-language-choice]'))||node?.matches(':hover')||root?.querySelector('.card:not([hidden]):hover'));
   function cardVisibility(element,visible){
     if(visible){hidden(element,false);if(element.hasAttribute('popover')&&!element.matches(':popover-open'))element.showPopover();}
     else {if(element.hasAttribute('popover')&&element.matches(':popover-open'))element.hidePopover();hidden(element,true);}
@@ -1000,17 +1048,18 @@ module.exports = function installAgPulseInlineWidget() {
     clearTimeout(openTimer);openTimer=null;
     if(cardName!==name)cardSide=null;
     cardName=name;warmUntil=0;
+    const target=cardTarget(name);
     for(const e of root.querySelectorAll('[data-card]'))e.setAttribute('aria-expanded',String(e.dataset.card===name));
     changingCards=true;
-    try{for(const e of root.querySelectorAll('.card'))cardVisibility(e,e.id===`${name}-card`);}
+    try{for(const e of root.querySelectorAll('.card'))cardVisibility(e,e.id===`${target}-card`);}
     finally{changingCards=false;}
     updateGuide();
     position();
-    if(name==='context')void hoverQuotaRefresh();
+    if(target==='context')void hoverQuotaRefresh();
   }
   function hoverChip(name){
     clearTimeout(hoverTimer);
-    if(name==='context')void hoverQuotaRefresh();
+    if(cardTarget(name)==='context')void hoverQuotaRefresh();
     if(isWarm()){
       clearTimeout(openTimer);openTimer=null;
       show(name);
@@ -1039,7 +1088,9 @@ module.exports = function installAgPulseInlineWidget() {
   function position(){
     positionGuide();
     if(!cardName)return;
-    const button=root.querySelector(`[data-card="${cardName}"]`),card=$(`${cardName}-card`),rect=button.getBoundingClientRect();
+    const button=root.querySelector(`[data-card="${cardName}"]`),card=$(`${cardTarget(cardName)}-card`);
+    if(!button||!card)return;
+    const rect=button.getBoundingClientRect();
     const width=Math.min(312,window.innerWidth-24);style(card,'width',`${width}px`);
     const roomAbove=rect.top-21,roomBelow=window.innerHeight-rect.bottom-21;
     style(card,'overflow-y','auto');
@@ -1168,9 +1219,9 @@ module.exports = function installAgPulseInlineWidget() {
       @media(prefers-reduced-motion:reduce){.refresh[aria-busy=true] svg{animation:none;opacity:.65}}
       .reset{color:var(--pulse-emphasis)}.rounds,.group,.dot.live{display:none}.chip[hidden]{display:none}
       :host([data-placement=footer]) .bar{min-height:24px;padding:3px 2px 0;border-top:1px solid var(--pulse-separator);gap:8px}
-      :host(.compact) .countdown{display:none}:host(.narrow) .cache-total,:host(.narrow) [data-card="cache"] .dim,:host(.narrow) .chip svg,:host(.narrow) .context-label{display:none}:host(.narrow) .chip{padding:2px 3px;font-size:11px}:host(.narrow) .bar{gap:1px}
+      :host(.compact) .countdown{display:none}:host(.narrow) .cache-total,:host(.narrow) [data-card="cache"] .dim,:host(.narrow) .chip svg:not(.quota-ring),:host(.narrow) .context-label{display:none}:host(.narrow) .chip{padding:2px 3px;font-size:11px}:host(.narrow) .bar{gap:1px}
       :host(.icons-only) .bar{gap:2px}:host(.icons-only) .chip{flex:0 0 24px;width:24px;min-width:24px;height:24px;padding:0;gap:0;justify-content:center}:host(.icons-only) .chip:focus-visible{outline-offset:-2px}:host(.icons-only) .chip>:not(svg):not(.context-ring){display:none}:host(.icons-only) .bar>.dot{display:none}
-      :host(.minimal) .bar{gap:2px}:host(.minimal) .bar>.dot,:host(.minimal) .context-label{display:none}:host(.minimal) [data-card="context"]{gap:4px;padding:3px 5px}
+      :host(.minimal) .bar{gap:2px}:host(.minimal) .bar>.dot,:host(.minimal) .context-label,:host(.minimal) .quota-chip{display:none}:host(.minimal) [data-card="context"]{gap:4px;padding:3px 5px}
       :host(.minimal.minimal-empty) #context-percent,:host(.minimal.minimal-icon) #context-percent{display:none}
       :host(.minimal.minimal-empty) [data-card="context"],:host(.minimal.minimal-icon) [data-card="context"]{flex:0 0 24px;width:24px;min-width:24px;height:24px;padding:0;gap:0;justify-content:center}
       :host(.minimal.minimal-icon) [data-card="context"]:focus-visible,:host(.minimal.minimal-empty) [data-card="context"]:focus-visible{outline-offset:-2px}
@@ -1180,6 +1231,10 @@ module.exports = function installAgPulseInlineWidget() {
       .density-stage{position:absolute;overflow:clip;pointer-events:none;user-select:none}.density-piece{pointer-events:none!important}
       .scope-note{margin:6px 0 0;color:var(--pulse-muted);font-size:11px}:host([data-scope=main]) .scope-note,:host([data-scope=ide]) .scope-note{display:none}
       .context-ring{display:inline-block;flex:none;width:12px;height:12px;border-radius:50%;background:conic-gradient(var(--ring-color,var(--pulse-ring)) var(--used-angle,0deg),var(--pulse-ring-track) 0);mask:radial-gradient(circle,transparent 43%,#000 47%)}
+      .bar svg.quota-ring{width:13px;height:13px;overflow:visible;flex:none;transform:rotate(-90deg)}
+      .quota-ring circle{fill:none;stroke-width:2.1;stroke-linecap:butt}
+      .quota-ring .ring-used{stroke:var(--pulse-ring-track)}
+      .quota-ring .ring-solid,.quota-ring .ring-forecast{stroke:var(--quota-ring-color,var(--pulse-ring))}
       .collection-notice{margin:8px 0 0;padding:7px 0;border-top:1px solid var(--pulse-separator);border-bottom:1px solid var(--pulse-separator);font-size:11px;line-height:1.5}.collection-notice[hidden]{display:none}.collection-notice div{margin:2px 0}.collection-notice summary{cursor:pointer;color:var(--pulse-label)}.collection-notice a{color:var(--pulse-emphasis);text-decoration:underline}.collection-notice strong{color:var(--pulse-warning)}.collection-state::before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--pulse-warning);margin-right:6px;vertical-align:1px}
       :host(:not([data-collection=limited])) .collection-warning{display:none!important}.collection-warning,.collection-processing{display:none}.collection-label{display:none}:host([data-collection=limited]) [data-card=cache]{color:var(--pulse-warning)}:host([data-collection=limited]) [data-card=cache]>svg:first-child{display:none}:host([data-collection=limited]) [data-card=cache]>.collection-warning{display:block}:host([data-collection=limited]) [data-card=cache]>:not(svg){display:none}:host([data-collection=limited]) [data-card=cache]>.collection-label{display:inline}:host([data-collection=limited].icons-only) [data-card=cache]>.collection-label{display:none}
       :host([data-collection=processing]) .collection-state::before{background:var(--pulse-emphasis)}:host([data-collection=processing]) .collection-notice strong,:host([data-collection=processing]) [data-card=cache]{color:var(--pulse-emphasis)}:host([data-collection=processing]) [data-card=cache]>svg:first-child,:host([data-collection=processing]) [data-card=cache]>:not(svg){display:none}:host([data-collection=processing]) [data-card=cache]>.collection-processing{display:block}:host([data-collection=processing]) [data-card=cache]>.collection-label{display:inline}:host([data-collection=processing].icons-only) [data-card=cache]>.collection-label{display:none}:host(:not([data-collection=processing])) .collection-processing{display:none!important}
@@ -1280,6 +1335,8 @@ module.exports = function installAgPulseInlineWidget() {
       <button class="chip" part="chip speed-chip" data-card="speed" data-i18n-aria="session" aria-controls="speed-card" aria-expanded="false"><svg class="cat-badge" id="strip-cat-badge" viewBox="0 0 16 10" aria-hidden="true"></svg><span class="rounds dim" id="rounds"></span><strong id="tps">—</strong><span>tok/s</span></button>
       <button class="chip" part="chip cache-chip" data-card="cache" data-i18n-aria="cacheTitle" aria-controls="cache-card" aria-expanded="false">${svg('cache')}<svg class="collection-warning" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2 15 14H1ZM8 6v4m0 2v.1"/></svg><svg class="collection-processing" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8A5.5 5.5 0 1 1 8 2.5M8 1v3m3-2v3"/></svg><span class="collection-label"></span><span class="cache-total" id="cache-total">— tok</span><span class="dim">/</span><strong id="cache-rate">—</strong></button>
       <button class="chip" part="chip context-chip" data-card="context" data-i18n-aria="context" aria-controls="context-card" aria-expanded="false"><span class="context-ring" id="context-ring" aria-hidden="true"></span><span class="context-label" data-i18n="contextShort">Ctx</span><strong id="context-percent">—</strong></button>
+      <button class="chip quota-chip" part="chip quota-chip five-chip" data-card="five" data-i18n-aria="five" aria-controls="context-card" aria-expanded="false"><svg class="quota-ring" id="strip-five-ring" viewBox="0 0 16 16" aria-hidden="true"><circle class="ring-used" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="100 200" stroke-dashoffset="0"/><circle class="ring-forecast" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="0 200" stroke-dashoffset="0"/><circle class="ring-solid" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="0 200" stroke-dashoffset="0"/></svg><span class="context-label quota-chip-label" data-i18n="fiveShort">5h</span><strong id="strip-five-percent">—</strong></button>
+      <button class="chip quota-chip" part="chip quota-chip week-chip" data-card="week" data-i18n-aria="week" aria-controls="context-card" aria-expanded="false"><svg class="quota-ring" id="strip-week-ring" viewBox="0 0 16 16" aria-hidden="true"><circle class="ring-used" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="100 200" stroke-dashoffset="0"/><circle class="ring-forecast" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="0 200" stroke-dashoffset="0"/><circle class="ring-solid" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="0 200" stroke-dashoffset="0"/></svg><span class="context-label quota-chip-label" id="strip-week-label" data-i18n="weekShort">Wk</span><strong id="strip-week-percent">—</strong></button>
     </div><section class="card" part="card speed-card" id="speed-card" role="region" data-i18n-aria="session" aria-label="Session statistics" hidden>
       <div class="heading speed-hero"><div class="speed-hero-main"><div class="speed-hero-label"><svg class="cat-badge" id="card-cat-badge" viewBox="0 0 16 10" aria-hidden="true"></svg><span data-i18n="latestSpeed">${t('latestSpeed')}</span></div><div class="speed-hero-rate"><strong id="latest-rate">—</strong><span class="speed-unit" id="latest-unit">tok/s</span></div></div><svg class="dashboard-speed-trail" id="speed-trail" viewBox="0 0 140 54" aria-hidden="true"></svg><div class="style-toggle" role="group" data-i18n-aria="speedStyle"><button type="button" class="style-toggle-button" id="speed-style-minimal" data-speed-style-choice="minimal"><svg viewBox="0 0 16 10" aria-hidden="true"><path class="speed-pulse-icon" d="M1 5h3l2-4 3 8 2-4h4"/></svg></button><button type="button" class="style-toggle-button" id="speed-style-cat" data-speed-style-choice="cat"><svg class="cat-badge" id="style-cat-icon" viewBox="0 0 16 10" aria-hidden="true"></svg></button></div></div>
       <dl class="stats-grid speed-stats"><div><dt data-i18n="sessionAvg">${t('sessionAvg')}</dt><dd><strong id="session-rate">—</strong><span class="speed-unit" id="session-unit"> tok/s</span></dd></div><div id="ttft-cell"><dt data-i18n="ttftShort">${t('ttftShort')}</dt><dd><strong id="ttft">—</strong><span class="speed-unit" id="ttft-unit"></span></dd></div><div><dt data-i18n="peakSpeed">${t('peakSpeed')}</dt><dd><strong id="peak-rate">—</strong><span class="speed-unit" id="peak-unit"> tok/s</span></dd></div></dl>
@@ -1642,6 +1699,11 @@ module.exports = function installAgPulseInlineWidget() {
       // current pace is expected to consume before the window resets.
       const hatch=Boolean(forecast?.forecastReady&&remaining!==null&&forecast.projectedRemaining<remaining-0.005);
       text(name,balance);text(`${name}-balance`,balance);
+      const stripChip=root.querySelector(`[data-card="${name}"]`);
+      if(stripChip)hidden(stripChip,Boolean(group&&!visibleQuotaWindows.includes(window)));
+      const stripAvailable=Boolean(b&&!b.disabled&&b.available&&remaining!==null);
+      text(`strip-${name}-percent`,!b||b.disabled||!b.available||remaining===null?'—':pct(remaining));
+      updateQuotaRing($(`strip-${name}-ring`),remaining,forecast,stripAvailable);
       style($(`${name}-fill`),'width',remaining!==null?`${remaining*100}%`:'0%');style($(`${name}-fill`),'background',barBg);
       const projEl=$(`${name}-projected-fill`);
       if(projEl){
@@ -1845,7 +1907,7 @@ module.exports = function installAgPulseInlineWidget() {
     onSpeedStyleChanged(){if(root){attribute(node,'data-speed-style',speedStyle.style);localize();paintSpeed([],'idle',0.36,false);render();tick();position();}},
     onUsageScopeChanged(){if(root){render();}},
     onCacheRateModeChanged(){if(root){render();if(!parked&&composer){fit();position();}}},
-    onBarPrefsChanged(){if(root){if(cardName&&!isModuleVisible(cardName))hide();localize();densityProbe=null;if(!parked&&composer){fit();position();}}},
+    onBarPrefsChanged(){if(root){if(cardName&&!isModuleVisible(cardName))hide();else if((cardName==='five'||cardName==='week')&&isContextOnlyBar()){cardName='context';for(const e of root.querySelectorAll('[data-card]'))e.setAttribute('aria-expanded',String(e.dataset.card==='context'));}localize();densityProbe=null;if(!parked&&composer){fit();position();}}},
     onBarPlacementChanged(){if(root){localize();densityProbe=null;if(!parked&&composer)mountTo(composer);}},
     applyExternalTheme(next){themeController?.setExternalTheme(next);},
     getTheme(){return themeController?.getTheme?.()||node?.dataset.pulseTheme||'dark';},
