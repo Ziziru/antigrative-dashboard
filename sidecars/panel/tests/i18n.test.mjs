@@ -13,11 +13,14 @@ test('all locales have matching translation keys and interpolation parameters',(
   }
 });
 
-test('Traditional locale has safe error fallback, valid remembered toggle and UTC+8 display',()=>{
+test('Traditional locale has safe error fallback, valid remembered toggle and local timezone display',()=>{
   const language=create('zh-TW');
   assert.equal(language.errorMessage('未知错误'),language.t('panelUnavailable'));
   assert.equal(language.t('not-a-translation-key'),'not-a-translation-key');
-  assert.equal(language.resetDate('2026-10-06T17:15:00Z'),new Intl.DateTimeFormat('zh-TW',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false,timeZone:'Asia/Shanghai'}).format(new Date('2026-10-06T17:15:00Z')));
+  const localZone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+  assert.equal(language.resetDate('2026-10-06T17:15:00Z'),new Intl.DateTimeFormat('zh-TW',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false,timeZone:localZone}).format(new Date('2026-10-06T17:15:00Z')));
+  assert.equal(language.t('fiveShort'),'5h');
+  assert.equal(language.t('resetTime'),'重設時間（當地時間）');
   language.setLanguage('invalid');assert.equal(language.language,'en');assert.equal(language.toggle(),'zh-TW');
 });
 

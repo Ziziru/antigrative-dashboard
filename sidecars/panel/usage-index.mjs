@@ -32,7 +32,9 @@ const validRow=r=>Boolean(
   KEYS.every(k=>r[k]===null||Number.isSafeInteger(r[k])&&r[k]>=0)
 );
 
-function createDateKeyResolver(timeZone='Asia/Shanghai'){
+export const DEFAULT_TIME_ZONE=(()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';}catch{return 'UTC';}})();
+
+function createDateKeyResolver(timeZone=DEFAULT_TIME_ZONE){
   const formatter=new Intl.DateTimeFormat('en-CA',{timeZone,year:'numeric',month:'2-digit',day:'2-digit'});
   const formatExact=time=>{
     const parts=formatter.formatToParts(time);
@@ -59,7 +61,7 @@ function createDateKeyResolver(timeZone='Asia/Shanghai'){
   };
 }
 
-export function indexDateKey(time,timeZone='Asia/Shanghai'){
+export function indexDateKey(time,timeZone=DEFAULT_TIME_ZONE){
   return createDateKeyResolver(timeZone)(time);
 }
 
@@ -599,7 +601,7 @@ export async function syncOwnershipIndex({
   directory,
   localScope='',
   includeLocal=true,
-  timeZone='Asia/Shanghai',
+  timeZone=DEFAULT_TIME_ZONE,
   readRecord=null,
   dirtyFiles=null,
   onCheck=null,
@@ -652,7 +654,7 @@ export async function classifyRequestOwnership({
   localScope='',
   includeLocal=true,
   requestIds=[],
-  timeZone='Asia/Shanghai',
+  timeZone=DEFAULT_TIME_ZONE,
   readRecord=null,
   dirtyFiles=null,
   onCheck=null,
@@ -701,7 +703,7 @@ export async function findForeignRequestIds({
   scope,
   localScope='',
   requestIds=[],
-  timeZone='Asia/Shanghai',
+  timeZone=DEFAULT_TIME_ZONE,
   readRecord=null,
   dirtyFiles=null,
   onCheck=null,
@@ -734,7 +736,7 @@ export async function syncAndSummarizeIndex({
   scope,
   buckets=null,
   now=Date.now(),
-  timeZone='Asia/Shanghai',
+  timeZone=DEFAULT_TIME_ZONE,
   source='desktop-local',
   localScope='',
   quotaAccount=null,

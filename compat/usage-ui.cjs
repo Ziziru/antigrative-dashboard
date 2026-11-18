@@ -72,15 +72,17 @@ module.exports = function createUsageDashboard({root,language,setMarkup,pricing=
     }
   }
   const zh=()=>language.language==='zh-CN'||language.language==='zh-TW',tw=()=>language.language==='zh-TW',w=(cn,en,twText)=>(tw()&&twText!==undefined)?twText:(zh()?cn:en);
-  let guideSaving=false,guideError=false,guideSignature=null;
+  const localTimeZone=()=>{try{return Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';}catch{return 'UTC';}};
+  let guideSaving=false,guideError=false,guideSignature=null,activeTimeZone=localTimeZone();
   const replayGuide=window.__agPulseUsageGuidePreview===true;
   function renderGuide(){
     const signature=language.language+'|'+themeSignature();
     if(replayGuide&&signature!==guideSignature){guideDismissed=false;guideError=false;}
     guideSignature=signature;intro.hidden=guideDismissed;
+    const zone=activeTimeZone||localTimeZone();
     text('usage-intro-title',w('先了解你的用量统计','About your token usage','先了解您的用量統計'));
     text('usage-intro-history',w('默认按当前账号统计实时观测到的请求，避免多账号混计；可读取的本地历史对话因不含账号归属信息，自动回填至「本机全部」供统一查看，已删除或缺失的历史可能无法补齐。','Tracks observed requests per signed-in account by default to prevent cross-account mixing. Available local history lacks account ownership metadata and is imported into All local; deleted or missing history may leave gaps.','預設依目前帳號統計即時觀測到的請求，避免多帳號混計；可讀取的本機歷史對話因不含帳號歸屬資訊，自動回填至「本機全部」供統一檢視，已刪除或缺失的記錄可能無法補齊。'));
-    text('usage-intro-scope',w('统计仅代表本机已记录的 Token 用量，不是账户账单；天、周、月均按 UTC+8 划分。','Totals cover usage recorded on this device, not account billing. Days, weeks and months use UTC+8.','統計僅代表本機已記錄的 Token 用量，非帳號帳單；日、週、月均按 UTC+8 劃分。'));
+    text('usage-intro-scope',w('统计仅代表本机已记录的 Token 用量，不是账户账单；天、周、月均按本地时区（'+zone+'）划分。','Totals cover usage recorded on this device, not account billing. Days, weeks and months use local time ('+zone+').','統計僅代表本機已記錄的 Token 用量，非帳號帳單；日、週、月均依本機時區（'+zone+'）劃分。'));
     text('usage-intro-storage',w('只在本地保存时间、模型和用量，不保存对话正文。删除对话不会扣除已记录的用量。','Only times, models and usage counters are saved locally, never conversation text. Deleting a chat does not subtract usage already recorded.','僅於本機儲存時間、模型與用量，不儲存對話內文。刪除對話不會扣減已記錄的用量。'));
     text('usage-intro-done',guideSaving?w('保存中…','Saving…','儲存中…'):w('知道了','Got it','我知道了'));
     text('usage-intro-error',guideError?w('未能保存，请再试一次。','Could not save. Please try again.','未能儲存，請再試一次。'):'' );
@@ -603,6 +605,7 @@ module.exports = function createUsageDashboard({root,language,setMarkup,pricing=
     const cacheValid=Boolean(cached&&(activeAccountKey===undefined||cachedAccount===activeAccountKey));
     if(cacheValid){
       if(accountKey&&accountKey!==cached.accountKey){selected=null;disabledModels.clear();year=cached.today.slice(0,4);anchor=cached.today;}
+      syncTimeZone(cached);
       accountKey=cached.accountKey;value=cached;scopeLoading=false;delete page.dataset.scopeLoading;lastKey=contentKey(cached);render();animateScopeChange();
     }else{
       scopeLoading=true;page.dataset.scopeLoading='true';render();
@@ -710,17 +713,20 @@ module.exports = function createUsageDashboard({root,language,setMarkup,pricing=
   // theme change, rather than waiting for the next metrics poll.
   const themeObserver=new MutationObserver(()=>{if(!disposed&&value&&dialog.open){const key=contentKey(value);if(key!==lastKey){lastKey=key;render({preserveHover:true});}}});
   if(root.host)themeObserver.observe(root.host,{attributes:true,attributeFilter:['data-pulse-theme','data-pulse-theme-rev','style']});
+  const syncTimeZone=data=>{const next=data?.timeZone||localTimeZone();if(next!==activeTimeZone){activeTimeZone=next;renderGuide();}};
   return {
     open(data,trigger){
       if(!data||disposed)return;
       syncScopeCache(data);
       pendingScope=null;scopeLoading=false;delete page.dataset.scopeLoading;
+      syncTimeZone(data);
       accountKey=data.accountKey;value=data;opener=trigger;year||=data.today.slice(0,4);anchor||=data.today;lastKey=contentKey(data);clearHover();lastScrollTop=0;$('page-body').scrollTop=0;render();present();
     },
     update(data){
       if(disposed)return;
       if(!data){scopeCache.clear();activeAccountKey=undefined;if(!value)return;value=null;lastKey='';if(dialog.open)render();return;}
       syncScopeCache(data);
+      syncTimeZone(data);
       if(pendingScope){
         if(data.scope!==pendingScope)return;
         const wasLoading=scopeLoading;

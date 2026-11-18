@@ -5,16 +5,16 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createHash} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {UsageLedger,DesktopUsage,LOCAL_SCOPE,usageRecords,dateKey} from '../usage.mjs';
-import {INDEX_FILENAME,classifyRequestOwnership} from '../usage-index.mjs';
+import {UsageLedger,DesktopUsage,LOCAL_SCOPE,usageRecords,dateKey,DEFAULT_TIME_ZONE} from '../usage.mjs';
+import {INDEX_FILENAME,classifyRequestOwnership,indexDateKey,syncAndSummarizeIndex} from '../usage-index.mjs';
 import {MetricsStore} from '../store.mjs';
 const scope=s=>createHash('sha256').update(s).digest('hex'),account=scope('account A');
 const id='11111111-1111-1111-1111-111111111111',other='22222222-2222-2222-2222-222222222222';
 const raw=(options={})=>({trajectory:{steps:[{type:'CORTEX_STEP_TYPE_PLANNER_RESPONSE',metadata:{createdAt:'2026-10-10T16:05:00Z',...options.metadata}}],generatorMetadata:[{stepIndices:[0],chatModel:{modelDisplayName:options.model||'Gemini 3.8',...(options.start?{chatStartMetadata:{createdAt:options.start}}:{}),usage:{apiProvider:'API_PROVIDER_GOOGLE_GEMINI',responseId:'private-request-id',inputTokens:'100',cacheReadTokens:'900',cacheWriteTokens:'20',outputTokens:'80',thinkingOutputTokens:'30',...options.usage}}}]}});
-async function fixture(t){const dir=await mkdtemp(join(tmpdir(),'ag-usage-'));const ledger=new UsageLedger(dir);t.after(async()=>{ledger.quotaEstimator?.dispose();await rm(dir,{recursive:true,force:true});});return ledger;}
+async function fixture(t,options={timeZone:'Asia/Shanghai'}){const dir=await mkdtemp(join(tmpdir(),'ag-usage-'));const ledger=new UsageLedger(dir,options);t.after(async()=>{ledger.quotaEstimator?.dispose();await rm(dir,{recursive:true,force:true});});return ledger;}
 test('usage survives restart, upserts, and deduplicates across conversations',async t=>{
  const ledger=await fixture(t);await Promise.all([ledger.ingest(account,id,raw()),ledger.ingest(account,id,raw())]);
- await ledger.ingest(account,other,raw());let summary=await new UsageLedger(ledger.directory).summary(account,Date.parse('2026-10-11T02:00:00Z'));
+ await ledger.ingest(account,other,raw());let summary=await new UsageLedger(ledger.directory,{timeZone:'Asia/Shanghai'}).summary(account,Date.parse('2026-10-11T02:00:00Z'));
  assert.equal(summary.totalTokens,1100);assert.equal(summary.requests,1);assert.equal(summary.todayTokens,1100);
  await ledger.ingest(account,id,raw({usage:{outputTokens:100}}));summary=await ledger.summary(account);assert.equal(summary.totalTokens,1120);
  await ledger.ingest(account,id,{trajectory:{generatorMetadata:[]}});assert.equal((await ledger.summary(account)).totalTokens,1120);
@@ -22,9 +22,9 @@ test('usage survives restart, upserts, and deduplicates across conversations',as
  assert.equal((await ledger.summary(scope('other'))).totalTokens,0);assert.throws(()=>ledger.file(account,'../escape'));
 });
 test('request time wins, planner-created is fallback, and unknown dates stay out of today',async t=>{
- assert.equal(dateKey(Date.parse('2026-10-10T16:05:00Z')),'2026-10-11');
+ assert.equal(dateKey(Date.parse('2026-10-10T16:05:00Z'),'Asia/Shanghai'),'2026-10-11');
  assert.equal(usageRecords(raw(),id)[0].timeBasis,'planner-created');
- const start=usageRecords(raw({start:'2026-10-10T15:59:59Z'}),id)[0];assert.equal(dateKey(start.at),'2026-10-10');assert.equal(start.timeBasis,'request-start');
+ const start=usageRecords(raw({start:'2026-10-10T15:59:59Z'}),id)[0];assert.equal(dateKey(start.at,'Asia/Shanghai'),'2026-10-10');assert.equal(start.timeBasis,'request-start');
  const ledger=await fixture(t);await ledger.ingest(account,id,raw({metadata:{createdAt:undefined}}));
  const summary=await ledger.summary(account,Date.parse('2026-10-11T02:00:00Z'));assert.equal(summary.unknownTokens,1100);assert.equal(summary.unknownRequests,1);assert.equal(summary.todayTokens,0);assert.equal(summary.totalTokens,1100);
  await ledger.ingest(account,id,raw());assert.equal((await ledger.summary(account)).unknownRequests,0);
@@ -39,7 +39,7 @@ test('weekly/monthly buckets use the configured calendar, unreadable records are
  const ledger=await fixture(t);await ledger.ingest(account,id,raw({start:'2026-09-30T16:00:00Z'}));
  await ledger.ingest(account,other,raw({usage:{responseId:'request-two'},start:'2026-10-11T00:00:00Z'}));
  let summary=await ledger.summary(account,Date.parse('2026-10-11T08:00:00Z'));assert.equal(summary.monthTokens,2200);assert.equal(summary.weekTokens,1100);
- await writeFile(ledger.file(account,other),'{broken');summary=await new UsageLedger(ledger.directory).summary(account);assert.equal(summary.unreadableFiles,1);
+ await writeFile(ledger.file(account,other),'{broken');summary=await new UsageLedger(ledger.directory,{timeZone:'Asia/Shanghai'}).summary(account);assert.equal(summary.unreadableFiles,1);
 });
 test('backfill refreshes changed trajectories and isolates an account change in flight',async t=>{
  const ledger=await fixture(t);let calls=0,release;const store={identity:account,epoch:1,listConversations:async()=>[{id,modifiedAt:'one',status:'DONE'}],client:{trajectory:async()=>{calls++;return raw();}}};
@@ -618,4 +618,32 @@ test('classifyRequestOwnership prunes deleted authenticated buckets even with in
   assert.equal(settled.totalTokens,0);
   assert.equal(settled.unattributedRequests,1);
   assert.equal(settled.summaryStale,undefined);
+});
+
+test('default UsageLedger, dateKey, and usage-index use local DEFAULT_TIME_ZONE instead of hardcoded UTC+8',async t=>{
+  const expectedZone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+  assert.equal(DEFAULT_TIME_ZONE,expectedZone);
+  const dir=await mkdtemp(join(tmpdir(),'ag-usage-tz-'));
+  const ledger=new UsageLedger(dir);
+  t.after(async()=>{ledger.quotaEstimator?.dispose();await rm(dir,{recursive:true,force:true});});
+  assert.equal(ledger.timeZone,DEFAULT_TIME_ZONE);
+  const ts=Date.parse('2026-11-18T22:34:00Z');
+  assert.equal(dateKey(ts),dateKey(ts,DEFAULT_TIME_ZONE));
+  assert.equal(indexDateKey(ts),dateKey(ts,DEFAULT_TIME_ZONE));
+  if(DEFAULT_TIME_ZONE==='America/New_York'){
+    assert.equal(dateKey(ts),'2026-11-18');
+  }
+  await ledger.ingest(account,id,raw({start:'2026-11-18T22:34:00Z'}));
+  const summary=await ledger.summary(account,ts);
+  assert.equal(summary.timeZone,DEFAULT_TIME_ZONE);
+  assert.equal(summary.today,dateKey(ts,DEFAULT_TIME_ZONE));
+  assert.equal(summary.todayTokens,1100);
+  const indexed=await syncAndSummarizeIndex({directory:dir,scope:account,now:ts});
+  assert.equal(indexed.timeZone,DEFAULT_TIME_ZONE);
+  assert.equal(indexed.today,dateKey(ts,DEFAULT_TIME_ZONE));
+  assert.equal(indexed.todayTokens,1100);
+  if(DEFAULT_TIME_ZONE==='America/New_York'){
+    assert.equal(summary.today,'2026-11-18');
+    assert.equal(indexed.today,'2026-11-18');
+  }
 });

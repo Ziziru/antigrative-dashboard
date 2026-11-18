@@ -6,7 +6,7 @@ import {lstat,stat} from 'node:fs/promises';
 import {dirname} from 'node:path';
 import {TrajectoryJson} from './trajectory-json.mjs';
 import {classifyQuotaGroupId} from './usage.mjs';
-import {syncAndSummarizeIndex,syncOwnershipIndex} from './usage-index.mjs';
+import {DEFAULT_TIME_ZONE,syncAndSummarizeIndex,syncOwnershipIndex} from './usage-index.mjs';
 const keys=['uncached','cacheRead','cacheWrite','output'],HASH=/^[a-f0-9]{64}$/;
 const rowTotal=r=>keys.reduce((n,k)=>n+(r[k]??0),0);
 const valid=r=>r&&HASH.test(r.id)&&typeof r.model==='string'&&r.model.length<=120&&(r.at===null||Number.isSafeInteger(r.at)&&r.at>=0)&&keys.every(k=>r[k]===null||Number.isSafeInteger(r[k])&&r[k]>=0);
@@ -50,7 +50,7 @@ async function merge(){
   indexDb=await syncOwnershipIndex({
    directory:workerData.rootDirectory,
    localScope:workerData.localScope||'',
-   timeZone:workerData.timeZone||'Asia/Shanghai',
+   timeZone:workerData.timeZone||DEFAULT_TIME_ZONE,
    dirtyFiles:Array.isArray(workerData.dirtyFiles)&&workerData.dirtyFiles.length?new Set(workerData.dirtyFiles):null,
    onCheck:check,
    yieldEveryMs:0,
@@ -103,7 +103,7 @@ async function summarize(){
   scope:workerData.scope,
   buckets:workerData.buckets||null,
   now:workerData.now,
-  timeZone:workerData.timeZone||'Asia/Shanghai',
+  timeZone:workerData.timeZone||DEFAULT_TIME_ZONE,
   source:workerData.source||'desktop-local',
   localScope:workerData.localScope||'',
   quotaAccount:workerData.quotaAccount||null,
