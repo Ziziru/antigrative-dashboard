@@ -202,7 +202,8 @@ export class MetricsStore {
     if(previousTask)fresh.previousTaskUsage=previousTask;
     if(fresh.delegatedConversations.length||result.delegatedTruncated){
       const {latestHitRate:_latestHitRate,...taskCache}=fresh.cache;
-      fresh.taskUsage={tokens:{...fresh.tokens,outputAvailable:fresh.tokens.outputRequests>0,complete:false},cache:{...taskCache,complete:false},ownTokens:fresh.tokens.totalTokens,subagentTokens:0,subagents:Math.max(1,fresh.delegatedConversations.length),loadedSubagents:0,state:'partial',complete:false};
+      const rootCost=fresh.cost?{totalUsd:fresh.cost.totalUsd,ownUsd:fresh.cost.totalUsd,subagentUsd:fresh.cost.pricedRequests>0?0:null,pricedRequests:fresh.cost.pricedRequests,unpricedRequests:fresh.cost.unpricedRequests}:null;
+      fresh.taskUsage={tokens:{...fresh.tokens,outputAvailable:fresh.tokens.outputRequests>0,complete:false},cache:{...taskCache,complete:false},...(rootCost?{cost:rootCost}:{}),ownTokens:fresh.tokens.totalTokens,subagentTokens:0,subagents:Math.max(1,fresh.delegatedConversations.length),loadedSubagents:0,state:'partial',complete:false};
     }
     if(this.onBackgroundResult){
       try{await this.onBackgroundResult(scope,id,database,{isCurrent:current});if(current()){this.setUsagePersistenceError('background:'+id,false);entry.backgroundUsageComplete=true;}}

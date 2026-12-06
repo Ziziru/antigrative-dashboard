@@ -1,7 +1,7 @@
 // Task-scoped usage only. Request identities are hashed in memory and are never
 // included in persisted task summaries; speed and context stay conversation-local.
 import {createHash} from 'node:crypto';
-import {tokenCount,trajectoryMetrics} from './metrics.mjs';
+import {tokenCount,trajectoryMetrics,estimateRequestCost,roundUsd} from './metrics.mjs';
 
 const HASH=/^[a-f0-9]{64}$/;
 const fields=['inputTokens','cacheReadTokens','cacheWriteTokens','outputTokens'];
@@ -9,6 +9,7 @@ const tokenValues=['inputTokens','cachedTokens','cacheWriteTokens','uncachedToke
 const tokenCounts=['measuredRequests','inputRequests','outputRequests','missingInputRequests','missingOutputRequests','uncachedRequests','cachedRequests','cacheWriteRequests'];
 const cacheValues=['inputTokens','cachedTokens','cacheWriteTokens','uncachedTokens','outputTokens','totalTokens'];
 const count=value=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0;
+const money=value=>typeof value==='number'&&Number.isFinite(value)&&value>=0;
 const object=value=>value&&typeof value==='object'&&!Array.isArray(value);
 const stamp=value=>typeof value==='string'&&/^20\d\d-\d\d-\d\dT/.test(value)&&Number.isFinite(Date.parse(value))?Date.parse(value):null;
 const hash=value=>createHash('sha256').update(value).digest('hex');
@@ -16,11 +17,12 @@ const provider=value=>typeof value==='string'&&/^(?:API_PROVIDER_)?(?:GOOGLE_GEM
 const add=values=>values.every(count)&&count(values.reduce((n,value)=>n+value,0))?values.reduce((n,value)=>n+value,0):null;
 const coverage=row=>fields.reduce((n,key)=>n+(row[key]!==null),0);
 const rowTotal=row=>fields.reduce((n,key)=>n+BigInt(row[key]??0),0n);
-const sameRecord=(a,b)=>a.apiProvider===b.apiProvider&&fields.every(key=>a[key]===b[key]);
+const sameRecord=(a,b)=>a.apiProvider===b.apiProvider&&(a.costUsd??null)===(b.costUsd??null)&&fields.every(key=>a[key]===b[key]);
 
 function normalizedRecord(value){
   if(!object(value)||typeof value.id!=='string'||!HASH.test(value.id))return null;
-  return {id:value.id,apiProvider:provider(value.apiProvider),...Object.fromEntries(fields.map(key=>[key,count(value[key])?value[key]:null]))};
+  const costUsd=money(value.costUsd)?roundUsd(value.costUsd):null;
+  return {id:value.id,apiProvider:provider(value.apiProvider),...Object.fromEntries(fields.map(key=>[key,count(value[key])?value[key]:null])),...(costUsd!==null?{costUsd}:{})};
 }
 
 // Prefer a more complete observation of one request, never add observations of
@@ -28,7 +30,10 @@ function normalizedRecord(value){
 function richer(previous,next){
   const a=coverage(previous),b=coverage(next);
   if(a!==b)return b>a?next:previous;
-  return rowTotal(next)>rowTotal(previous)?next:previous;
+  const ta=rowTotal(previous),tb=rowTotal(next);
+  if(ta!==tb)return tb>ta?next:previous;
+  if(money(next.costUsd)&&!money(previous.costUsd))return next;
+  return previous;
 }
 
 export function mergeTaskRecords(previousRows,nextRows){
@@ -76,9 +81,14 @@ export function taskRecords(raw,conversationId){
     // fallback includes its real conversation, step association and timestamp.
     const identity=u.responseId?`response:${u.apiProvider||''}:${u.responseId}`:u.messageId?`message:${u.apiProvider||''}:${u.messageId}`:
       `fallback:${conversationId}:${JSON.stringify(g.stepIndices||[index])}:${at??'undated'}`;
+    const cacheRead=u.cacheReadTokens===undefined&&input!==null?0:tokenCount(u.cacheReadTokens);
+    const cacheWrite=u.cacheWriteTokens===undefined&&input!==null?0:tokenCount(u.cacheWriteTokens);
+    const output=tokenCount(u.outputTokens);
+    const model=chat.modelDisplayName||chat.responseModel||String(chat.model||u.model||'');
+    const hasTokens=[input,cacheRead,cacheWrite,output].some(v=>v!==null);
+    const costUsd=hasTokens?estimateRequestCost({model,uncached:input??0,cacheRead:cacheRead??0,cacheWrite:cacheWrite??0,output:output??0,at}):null;
     const row={id:hash(identity),apiProvider:provider(u.apiProvider),inputTokens:input,
-      cacheReadTokens:u.cacheReadTokens===undefined&&input!==null?0:tokenCount(u.cacheReadTokens),
-      cacheWriteTokens:u.cacheWriteTokens===undefined&&input!==null?0:tokenCount(u.cacheWriteTokens),outputTokens:tokenCount(u.outputTokens)};
+      cacheReadTokens:cacheRead,cacheWriteTokens:cacheWrite,outputTokens:output,...(costUsd!==null?{costUsd}:{})};
     const previous=rows.get(row.id);rows.set(row.id,previous?richer(previous,row):row);
   }
   return [...rows.values()];
@@ -121,9 +131,29 @@ export function aggregateTaskUsage(rootRecords,childRecordSets=[],options={}){
   const complete=state==='ready'&&loadedSubagents===subagents&&summary.tokens.complete;
   summary.tokens.complete=complete;
   summary.cache.complete=summary.cache.complete&&state==='ready'&&loadedSubagents===subagents;
-  return {...summary,ownTokens:contributionTotal(all.filter(value=>value.own).map(value=>value.row)),
+  let ownCost=0,subCost=0,ownPriced=0,subPriced=0,unpriced=0;
+  for(const {row,own}of all){
+    if(!fields.some(key=>row[key]!==null))continue;
+    if(money(row.costUsd)){
+      if(own){ownCost+=row.costUsd;ownPriced++;}
+      else{subCost+=row.costUsd;subPriced++;}
+    }else unpriced++;
+  }
+  const priced=ownPriced+subPriced;
+  const cost={totalUsd:priced>0?roundUsd(ownCost+subCost):null,ownUsd:priced>0?roundUsd(ownCost):null,subagentUsd:priced>0?roundUsd(subCost):null,pricedRequests:priced,unpricedRequests:unpriced};
+  return {...summary,cost,ownTokens:contributionTotal(all.filter(value=>value.own).map(value=>value.row)),
     subagentTokens:contributionTotal(all.filter(value=>!value.own).map(value=>value.row)),
     subagents,loadedSubagents,state,complete};
+}
+
+function safeTaskCost(value){
+  if(!object(value)||!count(value.pricedRequests)||!count(value.unpricedRequests))return null;
+  if(value.pricedRequests===0){
+    if(value.totalUsd!==null||value.ownUsd!==null||value.subagentUsd!==null)return null;
+    return {totalUsd:null,ownUsd:null,subagentUsd:null,pricedRequests:0,unpricedRequests:value.unpricedRequests};
+  }
+  if(!money(value.totalUsd)||!money(value.ownUsd)||!money(value.subagentUsd))return null;
+  return {totalUsd:roundUsd(value.totalUsd),ownUsd:roundUsd(value.ownUsd),subagentUsd:roundUsd(value.subagentUsd),pricedRequests:value.pricedRequests,unpricedRequests:value.unpricedRequests};
 }
 
 // Strict structural validation, with conservative completeness. No raw rows,
@@ -154,6 +184,9 @@ export function safeTaskUsage(value){
     complete:t.complete&&covered&&t.missingInputRequests===0&&t.missingOutputRequests===0&&tokenValues.every(key=>count(t[key]))};
   const cache={...Object.fromEntries([...cacheValues,'measuredRequests','missingRequests'].map(key=>[key,c[key]])),
     hitRate:ratio,complete:c.complete&&covered&&c.missingRequests===0&&cacheValues.every(key=>count(c[key]))};
-  return {tokens,cache,ownTokens:value.ownTokens,subagentTokens:value.subagentTokens,subagents:value.subagents,loadedSubagents:value.loadedSubagents,
+  const hasCost=Object.hasOwn(value,'cost')&&value.cost!==undefined;
+  const cost=hasCost?safeTaskCost(value.cost):null;
+  if(hasCost&&!cost)return null;
+  return {tokens,cache,...(cost?{cost}:{}),ownTokens:value.ownTokens,subagentTokens:value.subagentTokens,subagents:value.subagents,loadedSubagents:value.loadedSubagents,
     state,complete:value.complete&&tokens.complete&&covered};
 }

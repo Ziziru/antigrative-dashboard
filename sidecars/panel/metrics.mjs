@@ -1,7 +1,31 @@
 // Pure transforms. No credentials, prompts, or message text enter the public result.
+import { createRequire } from 'node:module';
 import { contextMetrics, hasActualContextUsage, isRunningStatus } from './context.mjs';
 import { contextTrendMetrics } from './composition.mjs';
 import { classifyRates, RATE_VERSION, RATE_REASONS } from './rate-quality.mjs';
+
+const pricing = createRequire(import.meta.url)('../../compat/pricing.cjs')();
+const LOCAL_TIME_ZONE = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; } catch { return 'UTC'; } })();
+const dayFormatter = new Intl.DateTimeFormat('en-CA', { timeZone: LOCAL_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' });
+const stampMs = value => typeof value === 'string' && /^20\d\d-\d\d-\d\dT/.test(value) && Number.isFinite(Date.parse(value)) ? Date.parse(value) : null;
+export const roundUsd = value => Math.round(value * 1e6) / 1e6;
+function localDateKey(ms) {
+  if (!Number.isFinite(ms)) return '';
+  const parts = dayFormatter.formatToParts(ms);
+  let y = '', m = '', d = '';
+  for (const p of parts) {
+    if (p.type === 'year') y = p.value;
+    else if (p.type === 'month') m = p.value;
+    else if (p.type === 'day') d = p.value;
+  }
+  return y && m && d ? `${y}-${m}-${d}` : '';
+}
+export function estimateRequestCost({ model, uncached = 0, cacheRead = 0, cacheWrite = 0, output = 0, at = null }) {
+  if (!model) return null;
+  const day = at !== null ? localDateKey(at) : '';
+  const usd = pricing.requestCostUsd({ model, uncached: uncached ?? 0, cacheRead: cacheRead ?? 0, cacheWrite: cacheWrite ?? 0, output: output ?? 0 }, day);
+  return typeof usd === 'number' && Number.isFinite(usd) && usd >= 0 ? roundUsd(usd) : null;
+}
 export function seconds(value) {
   if (typeof value === 'number') return Number.isFinite(value) && value >= 0 ? value : null;
   if (typeof value === 'string' && /^\d+(?:\.\d+)?s$/.test(value)) {
@@ -76,6 +100,7 @@ export function trajectoryMetrics(response, storage = null) {
   const tokens = { inputTokens:0, cachedTokens:0, cacheWriteTokens:0, uncachedTokens:0, outputTokens:0,
     measuredRequests:0, inputRequests:0, outputRequests:0, missingInputRequests:0, missingOutputRequests:0,
     uncachedRequests:0, cachedRequests:0, cacheWriteRequests:0 };
+  let costTotalUsd = 0, pricedRequests = 0, unpricedRequests = 0;
   let lastChat = null, lastActualChat = null, lastNonCompactionChat = null, lastUnlinked = null, afterCompaction = false;
   let compactionIndex = -1, compactionTime = null;
   // A generic CHECKPOINT is not evidence that the context was compressed.
@@ -163,12 +188,20 @@ export function trajectoryMetrics(response, storage = null) {
         tokenCount(info.usage[key]) !== tokenCount(usage[key])))) reasons.push('retry-scope');
     const planners = (generator.stepIndices || []).map(i=>Number.isInteger(i) && i >= 0 ? steps[i] : null)
       .filter(step=>/PLANNER_RESPONSE/.test(String(step?.type || '')));
+    const reqModel = chat.modelDisplayName || chat.responseModel || String(chat.model || usage.model || '');
+    if (parts.some(([, , value]) => value !== null) || output !== null) {
+      const plannerTimes = planners.map(step => stampMs(step.metadata?.createdAt)).filter(t => t !== null);
+      const reqAt = stampMs(chat.chatStartMetadata?.createdAt) ?? (plannerTimes.length ? Math.min(...plannerTimes) : null);
+      const reqCost = estimateRequestCost({ model: reqModel, uncached: input ?? 0, cacheRead: read ?? 0, cacheWrite: write ?? 0, output: output ?? 0, at: reqAt });
+      if (reqCost !== null) { costTotalUsd += reqCost; pricedRequests++; }
+      else unpricedRequests++;
+    }
     const toolOnly = planners.length > 0 && planners.every(step=>step.plannerResponse?.toolCalls?.length > 0 &&
       !String(step.plannerResponse?.response || '').trim());
     const basis = visible !== null || thinking !== null ? 'response' : 'all-output';
     const sample = { responseTokens, duration, ttft, reasons, toolOnly,
       tps: responseTokens !== null && duration > 0 ? responseTokens / duration : null,
-      model: chat.modelDisplayName || chat.responseModel || String(chat.model || usage.model || ''), basis,
+      model: reqModel, basis,
       profile: JSON.stringify([usage.apiProvider || '',chat.responseModel || usage.model || chat.model || chat.modelDisplayName || '',basis]) };
     samples.push(sample);
     ids.set(id,{signature,sample});
@@ -236,6 +269,7 @@ export function trajectoryMetrics(response, storage = null) {
     tokens:{...tokens,totalTokens,
       complete:tokens.missingInputRequests===0&&tokens.missingOutputRequests===0&&inputParts.every(value=>value!==null)&&tokens.outputTokens!==null&&totalTokens!==null},
     cache:{...cache,totalTokens:cache.inputTokens+cache.outputTokens,hitRate:cache.inputTokens>0?cache.cachedTokens/cache.inputTokens:null,latestHitRate:latestCacheHitRate,complete:cache.missingRequests===0},
+    cost:{totalUsd:pricedRequests>0?roundUsd(costTotalUsd):null,pricedRequests,unpricedRequests},
     tps: streamingSeconds > 0 ? sampledTokens / streamingSeconds : null, latestTps: latest?.status === 'ok' ? latest.tps : null,
     peakTps, recentTps, lastActiveAt,
     latestRateStatus: latest?.status ?? 'missing',

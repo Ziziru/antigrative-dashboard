@@ -80,7 +80,7 @@ module.exports = function installAgPulseInlineWidget() {
     cache:value=>localSet('ag-pulse-language',value),changed:()=>{for(const inst of instances)inst.onLocaleChanged();},
   });
   void preferences.ready.then(()=>{if(disposed)return;guideReady=!preferences.error;scheduleLayout();});
-  const icon=(name)=>({cache:'<ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 2 10 2 10 0V4M3 8c0 2 10 2 10 0"/>',five:'<circle cx="8" cy="8" r="5.6"/><path d="M8 4.7v3.6l2.3 1.4"/>',week:'<rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M5 2v3m6-3v3M3 7h10"/>'}[name]);
+  const icon=(name)=>({cache:'<ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 2 10 2 10 0V4M3 8c0 2 10 2 10 0"/>',five:'<circle cx="8" cy="8" r="5.6"/><path d="M8 4.7v3.6l2.3 1.4"/>',week:'<rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M5 2v3m6-3v3M3 7h10"/>',cost:'<circle cx="8" cy="8" r="5.6"/><path d="M8 4.4v7.2M9.8 6.2c0-.9-.8-1.4-1.8-1.4s-1.8.5-1.8 1.4.7 1.3 1.8 1.5 1.8.6 1.8 1.5-.8 1.5-1.8 1.5-1.8-.6-1.8-1.5"/>'}[name]);
   const svg=name=>`<svg viewBox="0 0 16 16" aria-hidden="true">${name==='context'?'<circle cx="8" cy="8" r="5.6"/><path d="M8 2.4V8l4.8 2.8"/>':icon(name)}</svg>`;
   const SVG_NS='http://www.w3.org/2000/svg';
   const svgEl=(tag,attrs={},children=[])=>{
@@ -293,6 +293,8 @@ module.exports = function installAgPulseInlineWidget() {
   const compact=n=>{if(typeof n!=='number'||!Number.isFinite(n))return '—';for(const [base,suffix,nextBase,nextSuffix]of [[1e12,'T',0,''],[1e9,'B',1e12,'T'],[1e6,'M',1e9,'B'],[1e3,'K',1e6,'M']])if(n>=base){const scaled=n/base,rounded=Number(scaled.toFixed(1));return nextBase&&rounded*base>=nextBase?`1${nextSuffix}`:`${rounded}${suffix}`;}return String(n);};
   const tokUnit=n=>n===1?'tok':'toks';
   const compactDetail=n=>{if(typeof n!=='number'||!Number.isFinite(n))return '—';for(const [base,suffix,nextBase,nextSuffix]of [[1e12,'T',0,''],[1e9,'B',1e12,'T'],[1e6,'M',1e9,'B'],[1e3,'K',1e6,'M']])if(n>=base){const scaled=n/base,rounded=Number(scaled.toFixed(scaled<10?2:1));return nextBase&&rounded*base>=nextBase?`1${nextSuffix}`:`${rounded}${suffix}`;}return String(n);};
+  const exactUsd=v=>{if(typeof v!=='number'||!Number.isFinite(v))return '—';if(v===0)return '$0.00';if(v<0.01)return '$'+v.toFixed(3);return '$'+v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});};
+  const compactUsd=v=>{if(typeof v!=='number'||!Number.isFinite(v))return '—';if(v===0)return '$0.00';if(v<0.01)return '$'+v.toFixed(3);if(v<1000)return '$'+v.toFixed(2);for(const [base,suffix,nextBase,nextSuffix]of [[1e12,'T',0,''],[1e9,'B',1e12,'T'],[1e6,'M',1e9,'B'],[1e3,'K',1e6,'M']])if(v>=base){const scaled=v/base,rounded=Number(scaled.toFixed(scaled<10?2:1));return nextBase&&rounded*base>=nextBase?`$1${nextSuffix}`:`$${rounded}${suffix}`;}return '$'+v.toFixed(2);};
   const seconds=language.elapsed;
   const timer=(at,compact=false)=>language.countdown(at,Date.now(),compact);
   const date=language.resetDate;
@@ -773,7 +775,7 @@ module.exports = function installAgPulseInlineWidget() {
     densityMotion=motion;node.dataset.motion='density';
     if(spring)node.dataset.motionKind='spring';
     const play=(element,frames,options={})=>{const animation=element.animate(frames,{duration,easing:useSpring?densitySpringEase:densityEase,...options});motion.animations.push(animation);return animation;};
-    const chipOrder=['speed','cache','context','five','week'];
+    const chipOrder=['speed','cache','context','five','week','cost'];
     const chipStartX=new Map();
     if(useSpring){
       for(const [el,piece]of previous.pieces){
@@ -1023,7 +1025,7 @@ module.exports = function installAgPulseInlineWidget() {
   // the pointer departs. Only keyboard-visible focus keeps a card engaged.
   // The explicit first-use action moves focus into language choices. Keep
   // that guided destination available until the user chooses or leaves it.
-  const cardTarget=name=>(name==='five'||name==='week')?'context':name;
+  const cardTarget=name=>(name==='five'||name==='week')?'context':name==='cost'?'cache':name;
   const cardEngaged=()=>Boolean(root?.activeElement?.matches(':focus-visible')||(guideOpened&&!guideDismissed&&cardTarget(cardName)==='context'&&root?.activeElement?.matches('[data-language-choice]'))||node?.matches(':hover')||root?.querySelector('.card:not([hidden]):hover'));
   function cardVisibility(element,visible){
     if(visible){hidden(element,false);if(element.hasAttribute('popover')&&!element.matches(':popover-open'))element.showPopover();}
@@ -1218,6 +1220,9 @@ module.exports = function installAgPulseInlineWidget() {
       @media(prefers-reduced-motion:reduce){.refresh[aria-busy=true] svg{animation:none;opacity:.65}}
       .reset{color:var(--pulse-emphasis)}.rounds,.group,.dot.live{display:none}.chip[hidden]{display:none}
       :host([data-placement=footer]) .bar{min-height:24px;padding:3px 2px 0;border-top:1px solid var(--pulse-separator);gap:8px}
+      :host(:not([data-placement=footer])) .cost-chip,:host(.minimal) .cost-chip{display:none}
+      :host([data-placement=footer]) .cost-chip{margin-left:auto}.cost-approx{color:var(--pulse-muted);font-weight:400;margin-right:-2px}
+      :host(.icons-only) .cost-chip{margin-left:0}
       :host(.compact) .countdown{display:none}:host(.narrow) .cache-total,:host(.narrow) [data-card="cache"] .dim,:host(.narrow) .chip svg:not(.quota-ring),:host(.narrow) .context-label{display:none}:host(.narrow) .chip{padding:2px 3px;font-size:11px}:host(.narrow) .bar{gap:1px}
       :host(.icons-only) .bar{gap:2px}:host(.icons-only) .chip{flex:0 0 24px;width:24px;min-width:24px;height:24px;padding:0;gap:0;justify-content:center}:host(.icons-only) .chip:focus-visible{outline-offset:-2px}:host(.icons-only) .chip>:not(svg):not(.context-ring){display:none}:host(.icons-only) .bar>.dot{display:none}
       :host(.minimal) .bar{gap:2px}:host(.minimal) .bar>.dot,:host(.minimal) .context-label,:host(.minimal) .quota-chip{display:none}:host(.minimal) [data-card="context"]{gap:4px;padding:3px 5px}
@@ -1336,6 +1341,7 @@ module.exports = function installAgPulseInlineWidget() {
       <button class="chip" part="chip context-chip" data-card="context" data-i18n-aria="context" aria-controls="context-card" aria-expanded="false"><span class="context-ring" id="context-ring" aria-hidden="true"></span><span class="context-label" data-i18n="contextShort">Ctx</span><strong id="context-percent">—</strong></button>
       <button class="chip quota-chip" part="chip quota-chip five-chip" data-card="five" data-i18n-aria="five" aria-controls="context-card" aria-expanded="false"><svg class="quota-ring" id="strip-five-ring" viewBox="0 0 16 16" aria-hidden="true"><circle class="ring-used" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="100 200" stroke-dashoffset="0"/><circle class="ring-forecast" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="0 200" stroke-dashoffset="0"/><circle class="ring-solid" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="0 200" stroke-dashoffset="0"/></svg><span class="context-label quota-chip-label" data-i18n="fiveShort">5h</span><strong id="strip-five-percent">—</strong></button>
       <button class="chip quota-chip" part="chip quota-chip week-chip" data-card="week" data-i18n-aria="week" aria-controls="context-card" aria-expanded="false"><svg class="quota-ring" id="strip-week-ring" viewBox="0 0 16 16" aria-hidden="true"><circle class="ring-used" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="100 200" stroke-dashoffset="0"/><circle class="ring-forecast" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="0 200" stroke-dashoffset="0"/><circle class="ring-solid" cx="8" cy="8" r="6" pathLength="100" stroke-dasharray="0 200" stroke-dashoffset="0"/></svg><span class="context-label quota-chip-label" id="strip-week-label" data-i18n="weekShort">Wk</span><strong id="strip-week-percent">—</strong></button>
+      <button class="chip cost-chip" part="chip cost-chip" data-card="cost" data-i18n-aria="sessionCost" aria-controls="cache-card" aria-expanded="false">${svg('cost')}<span class="cost-approx" id="strip-cost-approx" hidden>≈</span><strong id="strip-cost">—</strong></button>
     </div><section class="card" part="card speed-card" id="speed-card" role="region" data-i18n-aria="session" aria-label="Session statistics" hidden>
       <div class="heading speed-hero"><div class="speed-hero-main"><div class="speed-hero-label"><svg class="cat-badge" id="card-cat-badge" viewBox="0 0 16 10" aria-hidden="true"></svg><span data-i18n="latestSpeed">${t('latestSpeed')}</span></div><div class="speed-hero-rate"><strong id="latest-rate">—</strong><span class="speed-unit" id="latest-unit">tok/s</span></div></div><svg class="dashboard-speed-trail" id="speed-trail" viewBox="0 0 140 54" aria-hidden="true"></svg><div class="style-toggle" role="group" data-i18n-aria="speedStyle"><button type="button" class="style-toggle-button" id="speed-style-minimal" data-speed-style-choice="minimal"><svg viewBox="0 0 16 10" aria-hidden="true"><path class="speed-pulse-icon" d="M1 5h3l2-4 3 8 2-4h4"/></svg></button><button type="button" class="style-toggle-button" id="speed-style-cat" data-speed-style-choice="cat"><svg class="cat-badge" id="style-cat-icon" viewBox="0 0 16 10" aria-hidden="true"></svg></button></div></div>
       <dl class="stats-grid speed-stats"><div><dt data-i18n="sessionAvg">${t('sessionAvg')}</dt><dd><strong id="session-rate">—</strong><span class="speed-unit" id="session-unit"> tok/s</span></dd></div><div id="ttft-cell"><dt data-i18n="ttftShort">${t('ttftShort')}</dt><dd><strong id="ttft">—</strong><span class="speed-unit" id="ttft-unit"></span></dd></div><div><dt data-i18n="peakSpeed">${t('peakSpeed')}</dt><dd><strong id="peak-rate">—</strong><span class="speed-unit" id="peak-unit"> tok/s</span></dd></div></dl>
@@ -1671,6 +1677,21 @@ module.exports = function installAgPulseInlineWidget() {
     }
     const taskNote=taskUsage?.state==='loading'?t('taskLoading'):taskUsage?.state==='partial'?t(taskUsage.loadedSubagents===0?'taskCurrentOnly':'taskPartial'):'';
     text('cache-note',taskNote);hidden($('cache-note'),!taskNote);
+    const costInfo=taskUsage?(taskUsage.cost??null):(speed?.cost??null);
+    const hasCost=typeof costInfo?.totalUsd==='number'&&Number.isFinite(costInfo.totalUsd);
+    text('strip-cost',hasCost?compactUsd(costInfo.totalUsd):'—');
+    hidden($('strip-cost-approx'),!hasCost);
+    const costChip=root.querySelector('[data-card="cost"]');
+    if(costChip){
+      let costTip=t('sessionCostUnavailable');
+      if(hasCost){
+        const totalStr=exactUsd(costInfo.totalUsd);
+        const hasSubCost=Boolean(taskUsage&&typeof costInfo.ownUsd==='number'&&typeof costInfo.subagentUsd==='number');
+        costTip=hasSubCost?t('sessionCostSubagents',{total:totalStr,own:exactUsd(costInfo.ownUsd),sub:exactUsd(costInfo.subagentUsd)}):t('sessionCostTip',{total:totalStr});
+        if(costInfo.unpricedRequests>0)costTip+=` · ${t('sessionCostPartial',{n:count(costInfo.unpricedRequests)})}`;
+      }
+      attribute(costChip,'title',costTip);
+    }
     const visibleQuotaWindows=language.quotaWindows(group),isArgon=language.quotaGroupKind(group)==='gemini-argon';
     const nextQuotaSig=JSON.stringify([data.quotaUpdatedAt||null,groups]);
     if(nextQuotaSig!==quotaSigCache){quotaSigCache=nextQuotaSig;quotaObservedAt=Date.now();}
@@ -1906,8 +1927,8 @@ module.exports = function installAgPulseInlineWidget() {
     onSpeedStyleChanged(){if(root){attribute(node,'data-speed-style',speedStyle.style);localize();paintSpeed([],'idle',0.36,false);render();tick();position();}},
     onUsageScopeChanged(){if(root){render();}},
     onCacheRateModeChanged(){if(root){render();if(!parked&&composer){fit();position();}}},
-    onBarPrefsChanged(){if(root){if(cardName&&!isModuleVisible(cardName))hide();else if((cardName==='five'||cardName==='week')&&isContextOnlyBar()){cardName='context';for(const e of root.querySelectorAll('[data-card]'))e.setAttribute('aria-expanded',String(e.dataset.card==='context'));}localize();densityProbe=null;if(!parked&&composer){fit();position();}}},
-    onBarPlacementChanged(){if(root){localize();densityProbe=null;if(!parked&&composer)mountTo(composer);}},
+    onBarPrefsChanged(){if(root){if(cardName&&!isModuleVisible(cardName))hide();else if((cardName==='five'||cardName==='week'||cardName==='cost')&&isContextOnlyBar()){if(cardName==='cost')hide();else{cardName='context';for(const e of root.querySelectorAll('[data-card]'))e.setAttribute('aria-expanded',String(e.dataset.card==='context'));}}localize();densityProbe=null;if(!parked&&composer){fit();position();}}},
+    onBarPlacementChanged(){if(root){const wasCost=cardName==='cost';localize();densityProbe=null;if(!parked&&composer){mountTo(composer);if(wasCost&&node.dataset.placement!=='footer'&&isModuleVisible('cache'))show('cache');}}},
     applyExternalTheme(next){themeController?.setExternalTheme(next);},
     getTheme(){return themeController?.getTheme?.()||node?.dataset.pulseTheme||'dark';},
     syncUsageGuide(){usageDashboard?.syncGuideDismissed();},
