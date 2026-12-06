@@ -19,6 +19,16 @@ const number = value => typeof value === 'number' && Number.isFinite(value) && v
 
 const tokenNumber = value => number(value) && Number.isSafeInteger(value);
 
+function safeSessionCost(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  if (!tokenNumber(value.pricedRequests) || !tokenNumber(value.unpricedRequests)) return null;
+  if (value.pricedRequests === 0) {
+    return value.totalUsd === null ? { totalUsd: null, pricedRequests: 0, unpricedRequests: value.unpricedRequests } : null;
+  }
+  if (!number(value.totalUsd)) return null;
+  return { totalUsd: Math.round(value.totalUsd * 1e6) / 1e6, pricedRequests: value.pricedRequests, unpricedRequests: value.unpricedRequests };
+}
+
 export function safeMetrics(value, conversationId) {
   if (!GUID.test(conversationId) || !value || typeof value !== 'object') throw new Error('Invalid conversation statistics');
   const result = { conversationId, counts: {}, cache: {}, source: 'Antigravity request metadata' };
@@ -72,6 +82,8 @@ export function safeMetrics(value, conversationId) {
       totalTokens:tokenNumber(total)?total:null,
       complete:false});
   }
+  const cost = safeSessionCost(value.cost);
+  if (cost) result.cost = cost;
   for (const key of ['speedRestoredFromHistory','cacheRestoredFromHistory']) result[key] = value[key] === true;
   for (const key of ['speedSavedAt','cacheSavedAt','lastActiveAt']) result[key] = typeof value[key] === 'string' && Number.isFinite(Date.parse(value[key])) ? new Date(value[key]).toISOString() : null;
   result.recentTps = Array.isArray(value.recentTps) ? value.recentTps.filter(v => number(v) && v > 0).slice(-16).map(v => Math.round(v * 10) / 10) : [];

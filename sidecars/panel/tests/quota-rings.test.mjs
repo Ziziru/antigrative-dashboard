@@ -295,7 +295,7 @@ test('5h and weekly quota chips render 1-decimal text, 3-segment SVG rings, hove
     assert.ok(barMatch, 'should locate .bar template in inline-widget.cjs');
     const ideOk = await evalJs(`() => {
       const host = document.createElement('div');
-      const barHtml = ${JSON.stringify(barMatch[0])}.replace('${"$"}{svg(\\'cache\\')}', '');
+      const barHtml = ${JSON.stringify(barMatch[0])}.replace(/\\$\\{svg\\([^)]+\\)\\}/g, '');
       window.__agPulseTestSurface.setMarkup(host, barHtml);
       return host.querySelector('#strip-five-ring .ring-solid') !== null && host.querySelector('#strip-week-ring .ring-used') !== null;
     }`);
@@ -383,10 +383,15 @@ test('5h and weekly quota chips render 1-decimal text, 3-segment SVG rings, hove
     await waitUntil(`() => {
       const bar = document.getElementById('ag-pulse-status-bar');
       const sr = bar.shadowRoot;
-      return !bar.classList.contains('minimal') && sr.querySelector('[data-card="five"]').getClientRects().length > 0 && sr.querySelector('[data-card="week"]').getClientRects().length > 0;
+      return !bar.classList.contains('minimal') && !sr.querySelector('[data-card="cache"]').hidden && sr.querySelector('[data-card="five"]').getClientRects().length > 0 && sr.querySelector('[data-card="week"]').getClientRects().length > 0;
     }`, 'bar expands and restores 5h/Wk chips');
 
     // 7. Verify v0.9.24 cache-rate toggle pill still works cleanly alongside quota chips
+    const cacheBox = await evalJs(`() => {
+      const r = document.getElementById('ag-pulse-status-bar').shadowRoot.querySelector('[data-card="cache"]').getBoundingClientRect();
+      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    }`);
+    await cdp.command('Input.dispatchMouseEvent', { type: 'mouseMoved', x: cacheBox.x, y: cacheBox.y });
     await evalJs(`() => {
       const sr = document.getElementById('ag-pulse-status-bar').shadowRoot;
       sr.querySelector('[data-card="cache"]').click();
