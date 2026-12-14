@@ -1875,12 +1875,18 @@ module.exports = function installAgPulseInlineWidget() {
     })();
     return request.promise;
   }
+  const parentConversationFor=id=>{
+    if(!id||(surface&&!surface.useSharedComposer))return null;
+    const route=routeCascadeId();
+    return route&&route!==id?route:null;
+  };
   async function refreshComposition(force=false){
     const conversation=parked?lastConversation:conversationId();
     if(!conversation){contextInspector?.update(data,{loading:false});return;}
+    const parentId=parentConversationFor(conversation);
     const epoch=requestEpoch,composerModel=currentComposerModel();
     try{
-      const result=await window.agPulseHost.getMetrics({conversationId:conversation,force,includeComposition:true,...(composerModel?{composerModel}:{})});
+      const result=await window.agPulseHost.getMetrics({conversationId:conversation,...(parentId?{parentConversationId:parentId}:{}),force,includeComposition:true,...(composerModel?{composerModel}:{})});
       if(disposed||instDisposed||epoch!==requestEpoch)return;
       if(result&&(!result.speed||!result.speed.conversationId||result.speed.conversationId===conversation)){
         data=data?{...data,...result,usage:result.usage??data.usage}:result;
@@ -1903,8 +1909,9 @@ module.exports = function installAgPulseInlineWidget() {
     pending=true;lastFetch=Date.now();
     refreshRequest=(async()=>{
       const composerModel=currentComposerModel();
+      const parentId=parentConversationFor(conversation);
       const modalOpen=Boolean(contextInspector?.isOpen);
-      try{const result=await window.agPulseHost.getMetrics({conversationId:conversation,force,...(quotaRefresh?{quotaRefresh:true}:{}),...(modalOpen?{includeComposition:true}:{}),...(composerModel?{composerModel}:{}),...(syncUsage?{usageSync:true}:{})});if(!current())return;if(force||quotaRefresh)lastQuotaHoverAt=Date.now();node.style.visibility=result.enabled===false?'hidden':'';if(result.enabled===false){hide();return;}if(result.transient&&data&&(hydrated||data.speed||data.groups?.length)){data={...data,connection:'stale',error:null};render();return;}if(!conversation||result.speed&&result.speed.conversationId!==conversation)result.speed=null;if(result.usage?.scope&&data?.usage?.scope===usageScope.scope&&result.usage.scope!==usageScope.scope&&(data.usage.activeAccountKey??null)===(result.usage.activeAccountKey??null))result.usage=data.usage;data=result;if(!result.transient)hydrated=true;if(result.preferences){syncGuide(result.preferences);preferences.sync(result.preferences);guideReady=!preferences.error;}if(Object.hasOwn(result,'theme'))themeController?.setHostTheme(result.theme);render();}
+      try{const result=await window.agPulseHost.getMetrics({conversationId:conversation,...(parentId?{parentConversationId:parentId}:{}),force,...(quotaRefresh?{quotaRefresh:true}:{}),...(modalOpen?{includeComposition:true}:{}),...(composerModel?{composerModel}:{}),...(syncUsage?{usageSync:true}:{})});if(!current())return;if(force||quotaRefresh)lastQuotaHoverAt=Date.now();node.style.visibility=result.enabled===false?'hidden':'';if(result.enabled===false){hide();return;}if(result.transient&&data&&(hydrated||data.speed||data.groups?.length)){data={...data,connection:'stale',error:null};render();return;}if(!conversation||result.speed&&result.speed.conversationId!==conversation)result.speed=null;if(result.usage?.scope&&data?.usage?.scope===usageScope.scope&&result.usage.scope!==usageScope.scope&&(data.usage.activeAccountKey??null)===(result.usage.activeAccountKey??null))result.usage=data.usage;data=result;if(!result.transient)hydrated=true;if(result.preferences){syncGuide(result.preferences);preferences.sync(result.preferences);guideReady=!preferences.error;}if(Object.hasOwn(result,'theme'))themeController?.setHostTheme(result.theme);render();}
       catch{if(current()&&data){data={...data,connection:'stale',error:null};render();}}
       finally{if(epoch===requestEpoch){pending=false;refreshRequest=null;}}
     })();

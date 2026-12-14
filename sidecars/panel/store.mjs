@@ -11,7 +11,8 @@ import { SessionHistory, usableMetrics, reconcileMetrics, safeMetrics } from './
 import { TranscriptReader } from './transcript.mjs';
 import {DelegatedUsage} from './delegated-usage.mjs';
 import {safeTaskUsage} from './task-usage.mjs';
-import {delegatedIds} from './delegation.mjs';
+import {delegatedIds,normalizeConversationId} from './delegation.mjs';
+import {sliceForkTrajectory} from './fork-slice.mjs';
 
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const LOCAL_SCOPE = createHash('sha256').update('ag-pulse:local-unauthenticated').digest('hex');
@@ -223,15 +224,21 @@ export class MetricsStore {
     if(started){entry.backgroundOnly=true;entry.backgroundReady=false;}
     return started;
   }
-  async session(id, force = false) {
+  async session(id, force = false, { parentConversationId = null } = {}) {
     if (!GUID.test(id)) throw new Error('会话标识无效');
     if (!this.owned()) throw new Error('后台已重新连接，请等待刷新');
     id=id.toLowerCase();
+    const explicitParent = normalizeConversationId(parentConversationId);
     const identity = this.identity, scope = this.storageScope(identity), epoch = this.epoch;
     let entry = this.sessions.get(id);
+    if (explicitParent && explicitParent !== id && entry && entry.parentConversationId !== explicitParent) {
+      entry.parentConversationId = explicitParent;
+      entry.updatedAt = 0;
+    }
     if (entry?.pending) return entry.pending;
     if (!force && entry?.data && Date.now() - entry.updatedAt < 1800) { this.touchSession(id,entry); return entry.data; }
     entry ||= {};
+    if (explicitParent && explicitParent !== id) entry.parentConversationId = explicitParent;
     this.touchSession(id, entry);
     const current = () => this.owned() && identity === this.identity && epoch === this.epoch && this.sessions.get(id) === entry;
     entry.pending = (async () => {
@@ -278,26 +285,51 @@ export class MetricsStore {
       if(!hit&&performance.now()-started>16)await yieldToRenderer();
       if (!current()) throw new Error('后台已重新连接，请等待刷新');
       entry.collection=null;entry.lastSuccessAt=new Date().toISOString();
+      const summaryMeta = this.client.reader?.summaries?.[id]?.trajectoryMetadata;
+      const summaryParent = normalizeConversationId(summaryMeta?.parentConversationId);
+      const savedParent = normalizeConversationId(entry.data?.parentConversationId);
+      const resolvedParent = [entry.parentConversationId, savedParent, summaryParent].find(p => p && p !== id) || null;
+      let effectiveRaw = raw, forkScoped = false;
+      if (resolvedParent && typeof this.client.trajectory === 'function') {
+        entry.parentConversationId = resolvedParent;
+        const parentRaw = await this.client.trajectory(resolvedParent, { force: false, isCurrent: current, summaryTtlMs: 30000 }).catch(() => null);
+        if (!current()) throw new Error('后台已重新连接，请等待刷新');
+        if (parentRaw) {
+          const sliced = sliceForkTrajectory(raw, parentRaw);
+          if (sliced.forked) {
+            effectiveRaw = sliced.raw;
+            forkScoped = true;
+          }
+        }
+      }
       const statsStart=performance.now();
-      const metrics=hit?.metrics??trajectoryMetrics(raw);
-      if(!hit&&performance.now()-statsStart>16){
+      const canReuseHit = Boolean(hit && !forkScoped && !entry.derived?.forkScoped);
+      const metrics=canReuseHit?hit.metrics:trajectoryMetrics(effectiveRaw);
+      if(!canReuseHit&&performance.now()-statsStart>16){
         await yieldToRenderer();
         if(!current())throw new Error('后台已重新连接，请等待刷新');
       }
       const {postCompaction,...fresh}=metrics;
+      if (forkScoped) {
+        fresh.forkScoped = true;
+        fresh.parentConversationId = resolvedParent;
+      }
       this.rememberCompaction(entry,postCompaction,fresh.status);
-      if(!hit){
+      if(!canReuseHit){
         // A strong reference here would defeat the trajectory reader's LRU.
-        entry.derived=cacheable?{source:new WeakRef(raw),metrics,stepLinks,observation}:null;
+        entry.derived=cacheable&&!forkScoped?{source:new WeakRef(raw),metrics,stepLinks,observation,forkScoped:false}:null;
         if(fresh.contextTrend&&fresh.contextTrend.totalRequests>fresh.contextTrend.points.length){
-          const fullTrend=contextTrendMetrics(raw?.trajectory?.steps,raw?.trajectory?.generatorMetadata,{maxPoints:MAX_FULL_TREND_POINTS,status:raw?.status});
+          const fullTrend=contextTrendMetrics(effectiveRaw?.trajectory?.steps,effectiveRaw?.trajectory?.generatorMetadata,{maxPoints:MAX_FULL_TREND_POINTS,status:effectiveRaw?.status});
           this.rememberFullTrend(id,fullTrend);
         }else this.fullTrends.delete(id);
       }
       // Child summaries, task totals and transcript progress can advance
       // while the parent is unchanged. Never put them in the derived cache.
-      fresh.delegatedConversations=[...new Set([...links,...(entry.data?.delegatedConversations||[])])].slice(0,128);
-      fresh.taskUsage=this.delegated.request(scope,id,raw,{saved:entry.data?.taskUsage,knownIds:fresh.delegatedConversations,links,force,isCurrent:current});
+      const upgradingToForkScoped = forkScoped && entry.data?.forkScoped !== true;
+      if (upgradingToForkScoped) this.delegated.evict?.(id);
+      const ownDelegated = forkScoped ? delegatedIds(id, effectiveRaw, this.client.reader?.summaries || {}) : links;
+      fresh.delegatedConversations=[...new Set([...ownDelegated,...(upgradingToForkScoped ? [] : (entry.data?.delegatedConversations||[]))])].slice(0,128);
+      fresh.taskUsage=this.delegated.request(scope,id,effectiveRaw,{saved:upgradingToForkScoped ? null : entry.data?.taskUsage,knownIds:fresh.delegatedConversations,links:ownDelegated,force,isCurrent:current});
       // Optional background I/O cannot delay or fail the core metrics request.
       try { if(this.transcripts)fresh.transcriptStats=this.transcripts.request(scope,id,raw); } catch {}
       entry.data = {...reconcileMetrics(entry.data,fresh,entry.savedAt || null),conversationId:id}; entry.updatedAt = Date.now();
@@ -415,7 +447,7 @@ export class MetricsStore {
     return entry.pending;
   }
 
-  async snapshot({ conversationId, force = false, quotaRefresh = false, selectLatest = true, includeComposition = false } = {}) {
+  async snapshot({ conversationId, parentConversationId = null, force = false, quotaRefresh = false, selectLatest = true, includeComposition = false } = {}) {
     let connection = 'live', error = null, speed = null, sessionError = null, collection = null, contextComposition = null, fullContextTrend = null;
     try {
       if (!this.owned()) throw new Error('后台已重新连接，请等待刷新');
@@ -437,7 +469,7 @@ export class MetricsStore {
       }
       const selected = conversationId || (selectLatest !== false ? summaries[0]?.id : null);
       if (selected) {
-        try { speed = await this.session(selected, force); }
+        try { speed = await this.session(selected, force, { parentConversationId }); }
         catch (e) { sessionError = e.message; }
         const entry=this.sessions.get(selected.toLowerCase());
         if(entry?.collection||this.background?.state(selected.toLowerCase()))collection={...entry?.collection,...this.background?.state(selected.toLowerCase()),freshness:usableMetrics(speed)?'saved':'unavailable',lastSuccessAt:entry.lastSuccessAt||null};

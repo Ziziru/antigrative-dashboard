@@ -101,6 +101,9 @@ export function safeMetrics(value, conversationId) {
   const previousTask=safeTaskUsage(value.previousTaskUsage);
   if(previousTask)result.previousTaskUsage=previousTask;
   if(Array.isArray(value.delegatedConversations))result.delegatedConversations=[...new Set(value.delegatedConversations.map(normalizeConversationId).filter(id=>id&&id!==conversationId.toLowerCase()))].slice(0,128);
+  if(value.forkScoped===true)result.forkScoped=true;
+  const parentId=normalizeConversationId(value.parentConversationId);
+  if(parentId&&parentId!==conversationId.toLowerCase())result.parentConversationId=parentId;
   const transcript=safeTranscriptStats(value.transcriptStats);
   // Transient loading/I/O status must not churn history timestamps or revive
   // a prior estimate. Persist only a measured numeric snapshot.
@@ -126,6 +129,9 @@ export function usableMetrics(metrics) {
 }
 
 export function shouldKeepSaved(saved, fresh) {
+  // Upgrading a forked / Side Question session from legacy un-scoped totals
+  // to net post-fork metrics intentionally reduces requests and output counts.
+  if (fresh?.forkScoped === true && saved?.forkScoped !== true) return false;
   // A quality reclassification can intentionally reduce measuredRequests.
   // Protect raw coverage rather than retaining the older polluted TPS.
   return usableMetrics(saved) && (!usableMetrics(fresh) || fresh.complete === false ||
@@ -154,7 +160,7 @@ export function reconcileMetrics(saved, fresh, savedAt = null) {
     const savedTrend = safeContextTrend(saved.contextTrend);
     if (savedTrend) result.contextTrend = savedTrend;
   }
-  if (!usableMetrics(saved)) return result;
+  if (!usableMetrics(saved) || (fresh?.forkScoped === true && saved?.forkScoped !== true)) return result;
   // Protect only reduced cache coverage. Current quality reclassification can
   // deliberately reject timing; never revive an older, unvalidated rate.
   if ((fresh.cache?.measuredRequests||0) < (saved.cache?.measuredRequests||0)) {
