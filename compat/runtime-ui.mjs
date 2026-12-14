@@ -27,6 +27,9 @@ export function validatedInput(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid metrics request');
   if (value.conversationId != null && !GUID.test(value.conversationId)) throw new Error('Invalid conversation ID');
   const result = { conversationId: value.conversationId || null, force: value.force === true };
+  if (typeof value.parentConversationId === 'string' && GUID.test(value.parentConversationId) && value.parentConversationId.toLowerCase() !== String(value.conversationId || '').toLowerCase()) {
+    result.parentConversationId = value.parentConversationId.toLowerCase();
+  }
   // Historical usage import is an explicit, user-visible action. It must not
   // be started by the high-frequency inline metrics poll.
   if (value.usageSync === true) result.usageSync = true;

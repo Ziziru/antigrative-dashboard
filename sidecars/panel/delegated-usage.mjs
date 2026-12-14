@@ -14,6 +14,13 @@ export class DelegatedUsage {
   }
   tasks=new Map();epoch=0;scope=null;running=null;bytes=0;disposed=false;
   reset(){this.epoch++;this.tasks.clear();this.bytes=0;this.scope=null;}
+  evict(id){
+    const key=normalizeConversationId(id);if(!key)return;
+    const task=this.tasks.get(key);if(!task)return;
+    this.bytes=Math.max(0,this.bytes-(task.bytes||0));
+    this.tasks.delete(key);
+    this.epoch++;
+  }
   dispose(){this.disposed=true;this.reset();}
   links(id,raw){return delegatedIds(id,raw,this.client.reader?.summaries||{});}
   request(scope,id,raw,{saved=null,knownIds=[],force=false,isCurrent=()=>true}={}) {
