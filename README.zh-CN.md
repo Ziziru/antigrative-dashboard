@@ -16,6 +16,20 @@
 
 </div>
 
+> [!NOTE]
+> **个人魔改分支说明（Custom Fork）** — 本仓库基于上游开源项目 [ATtacK030130/antigrative-dashboard](https://github.com/ATtacK030130/antigrative-dashboard) **v0.9.31** 定制（沿用原项目 MIT 协议，原作者版权信息完整保留于 [LICENSE](LICENSE)）。
+>
+> **相对上游 v0.9.31 的 4 项定制修改：**
+> 1. **3 段式 5h / 周额度进度环 + 本地时区对齐**：状态条常驻 `5h` / `周` 额度环，用量统计日历自动对齐系统本地时区（不再硬编码 UTC+8）。
+> 2. **底部栏会话预估 API 费用芯片**：在底部栏模式下展示当前会话（含子代理）的预估 API 费用。
+> 3. **`/btw` 与 `fork` 分叉后净增量独立计算**：自动剥离从主会话继承的历史请求与历史子代理，`/btw` 状态条仅显示自身新增的速率、Token、缓存命中率与预估费用，同时保留真实的 `Ctx` 上下文窗口占用。
+> 4. **Antigravity 2.42+ 新版 Gemini 模型定价兼容**：兼容无版本号的 `Gemini Neon` / `Carbon` / `Hydrogen` / `Argon` 显示名并补充 `Gemini Helium` 官方定价。
+>
+> **新设备 / 笔记本一键安装与同步：**
+> ```bash
+> git clone https://github.com/Ziziru/antigrative-dashboard.git && cd antigrative-dashboard && python manage.py install
+> ```
+
 **v0.9.31** 让桌面侧边栏面板纵向铺满视口、宽屏居中至 960px，并在 **缓存卡 → 查看用量统计** 接入完整用量视图（每日/每周活动热力图、冰山图与打孔卡），高侧栏下补充最近请求速度趋势图与近 14 天用量柱状图（#43）。[更新日志](CHANGELOG.md)。
 
 **v0.9.25：** 新增面向第三方主题与扩展的运行时集成接口 `window.antigrativeDashboard`（v1）：在不增加插件前端冗余选项的前提下，支持按 `speed` / `cache` / `context` / `quota` 四个模块独立控制显隐（不篡改用户持久化偏好，隐藏额度时跳过悬停刷新，隐藏上下文时自动迁移页脚设置入口）、通过 `setTheme` / `resetTheme` 覆写亮暗主题色及监听 `antigrative-dashboard:ready` / `subscribe` 事件；同时将自动派生的宿主主题变量迁入 Shadow DOM 内部样式层，使第三方主题可直接通过 `[data-ag-pulse-bar]` 覆盖 `--pulse-*` 而无需 `!important`，并开放稳定 `::part()` 钩子（#37）。[接入文档](docs/INTEGRATION.md) · [发布说明](https://github.com/ATtacK030130/antigrative-dashboard/releases/tag/v0.9.25) · [兼容性](COMPATIBILITY.md)。

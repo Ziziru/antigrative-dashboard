@@ -16,6 +16,20 @@ Keep the summary visible. Hover for the details.
 
 </div>
 
+> [!NOTE]
+> **Custom Fork Notice** — Based on [ATtacK030130/antigrative-dashboard](https://github.com/ATtacK030130/antigrative-dashboard) **v0.9.31** (MIT License, original copyright retained in [LICENSE](LICENSE)).
+>
+> **Custom additions on top of upstream v0.9.31:**
+> 1. **3-segment 5h / weekly quota rings & system local timezone alignment** (`5h` / `Wk` chips directly in the strip, usage calendar aligned to system local timezone instead of hardcoded UTC+8).
+> 2. **Footer-only session estimated API cost chip** (displays estimated USD cost in footer placement, including delegated subagents).
+> 3. **Net post-fork usage isolation for `/btw` & forked conversations** (strips inherited parent requests and inherited parent subagents so `/btw` shows only its own incremental tokens, cache hit rate, speed, and cost, while preserving the real total `Ctx` window).
+> 4. **Antigravity 2.42+ Gemini model pricing compatibility** (supports versionless `Gemini Neon` / `Carbon` / `Hydrogen` / `Argon` names and adds `Gemini Helium` pricing).
+>
+> **Quick install / sync on a new machine:**
+> ```bash
+> git clone https://github.com/Ziziru/antigrative-dashboard.git && cd antigrative-dashboard && python manage.py install
+> ```
+
 **v0.9.31** stretches the Desktop side panel to fill the aux pane, centers it in wide panes up to 960px, adds the full token usage dashboard (activity heatmaps, iceberg chart, and punch card) under **Cache → View token usage**, and fills tall side-panel cards with recent-speed and 14-day usage charts (#43). [Changelog](CHANGELOG.md).
 
 **v0.9.25:** Adds the `window.antigrativeDashboard` v1 runtime integration API (`setVisibility` for independent `speed` / `cache` / `context` / `quota` control, `setTheme` / `resetTheme`, `subscribe`, and the `antigrative-dashboard:ready` event) without adding extra UI clutter, moves auto-derived Shadow DOM theme tokens into an internal stylesheet so third-party themes can override `--pulse-*` on `[data-ag-pulse-bar]` without `!important`, and exposes stable `::part()` hooks (#37). [Integration guide](docs/INTEGRATION.md) · [Release notes](https://github.com/ATtacK030130/antigrative-dashboard/releases/tag/v0.9.25) · [Compatibility](COMPATIBILITY.md).
