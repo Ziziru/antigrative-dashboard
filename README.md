@@ -16,6 +16,20 @@ Keep the summary visible. Hover for the details.
 
 </div>
 
+> [!NOTE]
+> **Custom Fork Notice** — Based on [ATtacK030130/antigrative-dashboard](https://github.com/ATtacK030130/antigrative-dashboard) **v0.9.27** (MIT License, original copyright retained in [LICENSE](LICENSE)).
+>
+> **Custom additions on top of upstream v0.9.27:**
+> 1. **3-segment 5h / weekly quota rings & system local timezone alignment** (`5h` / `Wk` chips directly in the strip, usage calendar aligned to system local timezone instead of hardcoded UTC+8).
+> 2. **Footer-only session estimated API cost chip** (displays estimated USD cost in footer placement, including delegated subagents).
+> 3. **Side Question (`/btw`) Fiber hop-limit fix (#39)** (raises `fiberCascadeId()` traversal limit from `40` to `128` hops so deep Side Question panes resolve their conversation ID reliably).
+> 4. **Net post-fork usage isolation for `/btw` & forked conversations** (strips inherited parent requests and inherited parent subagents so `/btw` shows only its own incremental tokens, cache hit rate, speed, and cost, while preserving the real total `Ctx` window).
+>
+> **Quick install / sync on a new machine:**
+> ```bash
+> git clone https://github.com/Ziziru/antigrative-dashboard.git && cd antigrative-dashboard && python manage.py install
+> ```
+
 **v0.9.27** restores `/btw` statistics, refreshes context usage after compaction and fixes Windows sidecar startup with non-ASCII paths (#39, #41, #42). If the toolbar is missing on Windows, extract the latest ZIP and run `python manage.py install`, then fully restart Antigravity. `python manage.py status` shows `sidecarLaunch.directElectron` when the installer bypasses `agy-node.cmd`. [Release notes](https://github.com/ATtacK030130/antigrative-dashboard/releases/tag/v0.9.27).
 
 **v0.9.25:** Adds the `window.antigrativeDashboard` v1 runtime integration API (`setVisibility` for independent `speed` / `cache` / `context` / `quota` control, `setTheme` / `resetTheme`, `subscribe`, and the `antigrative-dashboard:ready` event) without adding extra UI clutter, moves auto-derived Shadow DOM theme tokens into an internal stylesheet so third-party themes can override `--pulse-*` on `[data-ag-pulse-bar]` without `!important`, and exposes stable `::part()` hooks (#37). [Integration guide](docs/INTEGRATION.md) · [Release notes](https://github.com/ATtacK030130/antigrative-dashboard/releases/tag/v0.9.25) · [Compatibility](COMPATIBILITY.md).
