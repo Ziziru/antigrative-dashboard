@@ -77,7 +77,7 @@ function killBrowser(proc) {
 }
 
 try {
-  child = spawn(BROWSER_EXE, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${userDataDir}`, `http://127.0.0.1:${server.address().port}/`], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
+  child = spawn(BROWSER_EXE, [...(process.platform === 'linux' ? ['--no-sandbox'] : []), '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--remote-debugging-port=0', `--user-data-dir=${userDataDir}`, `http://127.0.0.1:${server.address().port}/`], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
   child.unref();
   const port = await new Promise((resolve, reject) => {
     let text = '';

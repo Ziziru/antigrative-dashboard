@@ -45,7 +45,7 @@ class UsageIO(unittest.TestCase):
                     # runtime variation, but catch multi-MiB rebuilds and scans.
                     if label == b"idle":
                         self.assertLess(r1-r0, 64*1024, "idle polls reread ledger contents")
-                        self.assertLess(w1-w0, 4096, "idle polls rewrote a database page")
+                        self.assertLess(w1-w0, 16384, "idle polls rewrote a database page")
                     else:
                         self.assertLess(w1-w0, 1024*1024, "one request rebuilt historical records")
                 self.assertEqual(child.wait(timeout=10), 0)

@@ -17,7 +17,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: npm test
+      - name: Run unit tests
+        if: runner.os != 'Windows'
+        run: npm test
+      - name: Run unit tests (bounded concurrency on Windows CI)
+        if: runner.os == 'Windows'
+        run: npm test -- --test-concurrency=2
       - name: Verify native Windows socket discovery without parallel test load
         if: runner.os == 'Windows'
         run: node tools/check-windows-discovery.mjs
