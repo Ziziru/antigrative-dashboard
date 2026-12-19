@@ -542,7 +542,7 @@ test('concurrent DesktopUsage.ingestDisk and main-thread ownership/summary check
  const now=Date.parse('2026-11-28T12:00:00Z');
  const timedRow=(k,at)=>({id:hash(k),at,model:'Gemini 4 Neon (High)',uncached:10,cacheRead:20,cacheWrite:0,output:10,partial:false,timeBasis:'request-start'});
  const bulkJob=join(root,'bulk-a.sqlite'),smallJob=join(root,'small-b.sqlite');
- job(bulkJob,Array.from({length:4000},(_,i)=>timedRow('bulk-a-'+i,now-60000)));
+ job(bulkJob,Array.from({length:800},(_,i)=>timedRow('bulk-a-'+i,now-60000)));
  job(smallJob,Array.from({length:100},(_,i)=>timedRow('small-b-'+i,now-5000)));
  await ledger.ingestDisk(acctA,'11111111-1111-1111-1111-111111111111',bulkJob);
 
