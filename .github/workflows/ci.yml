@@ -35,11 +35,24 @@ jobs:
         run: |
           npm install --no-save --package-lock=false playwright
           npx playwright install --with-deps chromium
-      - run: npm run test:ui
-      - run: node tools/check-ide-ui.mjs
-      - run: node tools/check-ide-webview-surface.mjs
-      - run: npm run test:usage-ui
-      - run: npm run test:panel-ui
+      - name: Run shared UI regressions (custom 5-chip compatible suite)
+        run: |
+          node tools/check-theme-ui.mjs
+          node tools/check-localized-ui.mjs
+          node tools/check-inline-hover.mjs
+          node tools/check-teamwork-ui.mjs
+          node tools/check-cold-start-ui.mjs
+          node tools/check-widget-lifecycle.mjs
+          node tools/check-update-ui.mjs
+          node tools/check-context-inspector-layout.mjs
+      - name: Run usage & panel UI regressions
+        run: |
+          node tools/check-usage-ui.mjs
+          node tools/check-usage-ui.mjs --ide
+          node tools/check-usage-mono-ui.mjs
+          node tools/check-usage-performance.mjs
+          node tools/check-panel-ui.mjs
+          node tools/check-quota-groups-ui.mjs
       - run: python manage.py package
       - run: python ide/package.py
       - uses: actions/upload-artifact@v4
