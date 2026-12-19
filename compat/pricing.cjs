@@ -26,10 +26,12 @@ module.exports = function createPricing() {
     ['argon', 'Gemini 4 Argon'],
     ['argon trial', 'Gemini 4 Argon Trial'],
     ['carbon', 'Gemini 4 Carbon'],
+    ['helium', 'Gemini 4 Helium'],
     ['hydrogen', 'Gemini 4 Hydrogen'],
     ['neon', 'Gemini 4 Neon'],
   ]);
   const geminiCodename = /^gemini[\s-]+(\d+(?:\.\d+)?)[\s-]+(.+)$/i;
+  const geminiVersionlessCodename = /^gemini[\s-]+(.+)$/i;
   const geminiGenericTier = /^(?:pro|flash|ultra|nano|lite|mini|exp|experimental|preview|thinking|live)(?:[\s-].*)?$/i;
 
   function formatModelBase(base) {
@@ -78,10 +80,14 @@ module.exports = function createPricing() {
     const fullName = formatModelBase(base);
     let shortName = fullName, shortKey = null, hasPrefix = false;
     const gm = fullName.match(geminiCodename);
+    const gmv = !gm ? fullName.match(geminiVersionlessCodename) : null;
     if (gm && /^[a-z]/i.test(gm[2]) && !geminiGenericTier.test(gm[2])) {
       shortName = gm[2];
       shortKey = shortName.toLowerCase();
       hasPrefix = true;
+    } else if (gmv && /^[a-z]/i.test(gmv[1]) && !geminiGenericTier.test(gmv[1])) {
+      shortName = gmv[1];
+      shortKey = shortName.toLowerCase();
     }
     const key = fullName.toLowerCase();
     const tier = tiers.join(' · ');
@@ -129,7 +135,7 @@ module.exports = function createPricing() {
     const shortAliases = aliases?.shortAliases || seedState.shortAliases;
     const ambiguousShorts = aliases?.ambiguousShorts || seedState.ambiguousShorts;
     if (!p.hasPrefix) {
-      const alias = shortAliases.get(p.key);
+      const alias = shortAliases.get(p.shortKey || p.key);
       if (alias) return { ...p, key: alias.key, name: alias.name, fullName: alias.fullName };
     } else if (p.shortKey && ambiguousShorts.has(p.shortKey)) {
       return { ...p, name: p.fullName };
@@ -144,9 +150,9 @@ module.exports = function createPricing() {
   function modelPrice(key, date = '') {
     const k = String(key || '').toLowerCase(), d = String(date || '');
     const afterDec26 = d >= '2026-12-01', afterJan27 = d >= '2027-01-01';
-    if (/^gemini 4 neon\b/.test(k)) return { base: [3, 0.15, 0, 15], note: 'flat1m' };
-    if (/^gemini 4 hydrogen\b/.test(k)) return { base: [1.5, 0.075, 0, 7.5], note: 'flat1m' };
-    if (/^gemini 4 (carbon|argon)\b/.test(k)) return afterDec26 ? { base: [4, 0.2, 0, 20], note: 'flat1m' } : { base: [2, 0.1, 0, 10], note: 'intro' };
+    if (/^gemini (?:4 )?neon\b/.test(k)) return { base: [3, 0.15, 0, 15], note: 'flat1m' };
+    if (/^gemini (?:4 )?(hydrogen|helium)\b/.test(k)) return { base: [1.5, 0.075, 0, 7.5], note: 'flat1m' };
+    if (/^gemini (?:4 )?(carbon|argon)\b/.test(k)) return afterDec26 ? { base: [4, 0.2, 0, 20], note: 'flat1m' } : { base: [2, 0.1, 0, 10], note: 'intro' };
     if (/^gemini 3\.[678] flash\b/.test(k)) return afterJan27 ? { base: [1.5, 0.15, 0, 7.5] } : { base: [0.75, 0.075, 0, 3.75], note: 'intro' };
     if (/^gemini 3\.5 flash[\s-]lite\b/.test(k)) return { base: [0.3, 0.03, 0, 2.5] };
     if (/^gemini 3\.1 flash[\s-]lite\b/.test(k)) return { base: [0.25, 0.025, 0, 1.5] };
@@ -206,7 +212,7 @@ module.exports = function createPricing() {
   function quotaFamily(raw) {
     const s = String(raw || '');
     if (/(?:^|[^a-z])argon(?:$|[^a-z])/i.test(s)) return 'gemini-argon';
-    if (/gemini|hydrogen|carbon|neon|orchestrator/i.test(s)) return 'gemini';
+    if (/gemini|hydrogen|helium|carbon|neon|orchestrator/i.test(s)) return 'gemini';
     if (/claude|sonnet|opus|haiku|anthropic|gpt|openai/i.test(s) || /(?:^|[^a-z0-9])o[134](?:$|[^a-z0-9])/i.test(s) || /^3p(?:$|[-_])/i.test(s)) return '3p';
     return null;
   }

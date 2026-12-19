@@ -577,3 +577,30 @@ test('cost chip renders ONLY in footer mode, hides in inline and .minimal modes,
     await rm(userDataDir, { recursive: true, force: true }).catch(() => {});
   }
 });
+
+test('pricing supports Antigravity 2.42+ versionless Gemini codenames and Gemini Helium', () => {
+  const pricing = createRequire(import.meta.url)('../../../compat/pricing.cjs')();
+  const neonOld = pricing.parseModelTier('Gemini 4 Neon (Medium)');
+  const neonNew = pricing.parseModelTier('Gemini Neon (Medium)');
+  assert.equal(neonNew.key, neonOld.key);
+  assert.equal(neonNew.name, 'Neon');
+  assert.equal(neonNew.tier, 'Medium');
+
+  const helium = pricing.parseModelTier('Gemini Helium (High)');
+  assert.equal(helium.key, 'gemini 4 helium');
+  assert.equal(helium.name, 'Helium');
+  assert.equal(helium.tier, 'High');
+  assert.equal(pricing.quotaFamily('Gemini Helium (High)'), 'gemini');
+  assert.equal(pricing.parseModelTier('Orchestrator (Helium)').key, 'gemini 4 helium');
+
+  // Verify exact list prices on 2026-12-18 (1M uncached, 1M cacheRead, 1M output)
+  const sample = { uncached: 1_000_000, cacheRead: 1_000_000, cacheWrite: 0, output: 1_000_000 };
+  assert.equal(pricing.requestCostUsd({ model: 'Gemini Neon (Medium)', ...sample }, '2026-12-18'), 18.15);
+  assert.equal(pricing.requestCostUsd({ model: 'Gemini Carbon (High)', ...sample }, '2026-12-18'), 24.2);
+  assert.equal(pricing.requestCostUsd({ model: 'Gemini Hydrogen (Low)', ...sample }, '2026-12-18'), 9.075);
+  assert.equal(pricing.requestCostUsd({ model: 'Gemini Helium (Medium)', ...sample }, '2026-12-18'), 9.075);
+
+  // Generic Gemini tiers (Pro / Flash) must keep their existing keys and pricing
+  assert.equal(pricing.parseModelTier('Gemini Pro').key, 'gemini pro');
+  assert.equal(pricing.parseModelTier('Gemini Flash').key, 'gemini flash');
+});
