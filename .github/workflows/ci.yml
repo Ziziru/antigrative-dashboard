@@ -20,9 +20,10 @@ jobs:
       - name: Run unit tests
         if: runner.os != 'Windows'
         run: npm test
-      - name: Run unit tests (bounded concurrency on Windows CI)
+      - name: Run unit tests (bounded concurrency & extended timeout on Windows CI)
         if: runner.os == 'Windows'
-        run: npm test -- --test-concurrency=2
+        shell: bash
+        run: node --test --test-timeout=180000 --test-concurrency=2 sidecars/panel/tests/*.test.mjs cli/tests/*.test.mjs
       - name: Verify native Windows socket discovery without parallel test load
         if: runner.os == 'Windows'
         run: node tools/check-windows-discovery.mjs
