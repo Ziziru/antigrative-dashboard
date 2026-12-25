@@ -418,7 +418,7 @@ module.exports = function createDashboardI18n(initialLanguage) {
   function quotaGroupKind(group) {
     const id=String(group?.id||''),name=String(group?.name||''),value=id+' '+name;
     if(/(?:^|[^a-z])argon(?:$|[^a-z])/i.test(value))return 'gemini-argon';
-    if(/gemini|hydrogen|carbon|neon|orchestrator/i.test(value))return 'gemini';
+    if(/gemini|hydrogen|carbon|neon|helium|orchestrator/i.test(value))return 'gemini';
     if(/claude|sonnet|opus|haiku|anthropic|gpt|openai/i.test(value)||/(?:^|[^a-z0-9])o[134](?:$|[^a-z0-9])/i.test(value)||/^3p(?:$|[-_])/i.test(id))return '3p';
     return null;
   }
@@ -445,7 +445,7 @@ module.exports = function createDashboardI18n(initialLanguage) {
   }
   function quotaRemaining(bucket){
     const value=bucket?.remaining;
-    return bucket?.disabled===true||bucket?.available===false||typeof value!=='number'||!Number.isFinite(value)||value<0||value>1?null:value;
+    return bucket?.disabled===true||bucket?.available===false||typeof value!=='number'||!Number.isFinite(value)||value<0||value>2?null:Math.min(1,value);
   }
   function shortEta(ms){
     if(typeof ms!=='number'||!Number.isFinite(ms)||ms<=0)return '—';
@@ -455,7 +455,7 @@ module.exports = function createDashboardI18n(initialLanguage) {
     const totalH=Math.round(ms/3600000),d=Math.floor(totalH/24),h=totalH%24;
     return `${d}d${h?` ${h}h`:''}`;
   }
-  function quotaForecast(bucket,windowKey,now=Date.now()){
+  function quotaForecast(bucket,windowKey,now=Date.now(),winUsage=null){
     const remaining=quotaRemaining(bucket);
     if(remaining===null)return null;
     const used=Math.max(0,Math.min(1,1-remaining));
@@ -466,30 +466,41 @@ module.exports = function createDashboardI18n(initialLanguage) {
     const durationMs=windowKey==='5h'?18000000:604800000;
     const leftMs=Math.max(0,Math.min(durationMs,resetMs-now)),elapsedMs=durationMs-leftMs;
     const timeRemaining=leftMs/durationMs,elapsed=elapsedMs/durationMs,paceDelta=remaining-timeRemaining;
-    let pace=used<0.0005?'idle':paceDelta<-0.05?'fast':paceDelta>0.08?'slow':'steady';
+    // After a mid-cycle quota reset without resetting resetAt, 1-remaining only
+    // reflects post-reset burn while elapsed covers the whole window. Use the
+    // window's cumulative observed spend/full ratio so the pace projection stays realistic.
+    let paceUsed=used;
+    if(winUsage?.midCycleReset===true){
+      const costFrac=typeof winUsage.observedCostUsd==='number'&&Number.isFinite(winUsage.observedCostUsd)&&winUsage.observedCostUsd>0&&typeof winUsage.estimatedFullUsd==='number'&&Number.isFinite(winUsage.estimatedFullUsd)&&winUsage.estimatedFullUsd>0?winUsage.observedCostUsd/winUsage.estimatedFullUsd:null;
+      const tokFrac=typeof winUsage.observedTokens==='number'&&Number.isFinite(winUsage.observedTokens)&&winUsage.observedTokens>0&&typeof winUsage.estimatedFullTokens==='number'&&Number.isFinite(winUsage.estimatedFullTokens)&&winUsage.estimatedFullTokens>0?winUsage.observedTokens/winUsage.estimatedFullTokens:null;
+      const historicalUsed=costFrac??tokFrac;
+      if(historicalUsed!==null&&Number.isFinite(historicalUsed)&&historicalUsed>paceUsed)paceUsed=historicalUsed;
+    }
+    let pace=paceUsed<0.0005?'idle':paceDelta<-0.05?'fast':paceDelta>0.08?'slow':'steady';
     const minSampleMs=windowKey==='5h'?300000:3600000;
     let forecastReady=false,warmingUp=false,projectedUsed=null,projectedRemaining=null,willExhaust=false,exhaustInMs=null;
-    if(used<0.0005){
+    if(paceUsed<0.0005){
       forecastReady=true;projectedUsed=0;projectedRemaining=1;
-    }else if(elapsedMs<minSampleMs&&used<0.1){
+    }else if(elapsedMs<minSampleMs&&paceUsed<0.1){
       warmingUp=true;
     }else{
-      const rawProjectedUsed=elapsed>0?used/elapsed:Infinity;
-      projectedUsed=Math.min(1,rawProjectedUsed);
-      projectedRemaining=Math.max(0,1-rawProjectedUsed);
-      willExhaust=rawProjectedUsed>1.005;
-      exhaustInMs=willExhaust&&used>0?Math.max(60000,Math.round(elapsedMs*(remaining/used))):null;
+      const burnRate=elapsed>0?paceUsed/elapsed:Infinity;
+      const futureBurn=burnRate*timeRemaining;
+      projectedRemaining=Math.max(0,remaining-futureBurn);
+      projectedUsed=Math.min(1,1-projectedRemaining);
+      willExhaust=futureBurn>remaining+0.005;
+      exhaustInMs=willExhaust&&futureBurn>0?Math.max(60000,Math.round(leftMs*(remaining/futureBurn))):null;
       forecastReady=true;
       if(willExhaust)pace='fast';
     }
     // How far ahead of the reset the quota runs out; only meaningful when it does.
     const earlyByMs=willExhaust&&exhaustInMs!==null?Math.max(60000,leftMs-exhaustInMs):null;
     // The conclusion users act on: will this window last until it resets?
-    const outlook=used<0.0005?'idle':!forecastReady?null:willExhaust?'exhaust':projectedRemaining<0.2?'tight':'ok';
+    const outlook=paceUsed<0.0005?'idle':!forecastReady?null:willExhaust?'exhaust':projectedRemaining<0.2?'tight':'ok';
     return {remaining,used,timeRemaining,pace,paceDelta,forecastReady,warmingUp,projectedUsed,projectedRemaining,willExhaust,exhaustInMs,earlyByMs,outlook};
   }
-  function groupQuotaPace(group,now=Date.now()){
-    const items=quotaWindows(group).map(w=>({w,f:quotaForecast(group?.windows?.[w],w,now)})).filter(x=>x.f&&typeof x.f.timeRemaining==='number');
+  function groupQuotaPace(group,now=Date.now(),windowUsageMap=null){
+    const items=quotaWindows(group).map(w=>({w,f:quotaForecast(group?.windows?.[w],w,now,group?.id?windowUsageMap?.[group.id+':'+w]||null:null)})).filter(x=>x.f&&typeof x.f.timeRemaining==='number');
     if(!items.length)return null;
     if(items.every(x=>x.f.outlook==='idle'))return {pace:'idle',delta:0,window:items[0].w,critical:false,label:t('paceIdle'),title:t('paceIdle')};
     // Report the window most at risk of running out before it resets.

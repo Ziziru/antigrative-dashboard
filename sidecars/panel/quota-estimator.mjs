@@ -112,10 +112,11 @@ export function computeTheilSenSlope(samples, livePoint, cfg, valueKey = 't') {
   return slopes.length >= 2 ? median(slopes) : null;
 }
 
-function sanitizeSample(raw) {
+function sanitizeSample(raw, { allowZeroU = false } = {}) {
   if (!raw || typeof raw !== 'object') return null;
   const t = Number(raw.t), u = Number(raw.u), r = Number(raw.r || 0);
-  if (!Number.isFinite(t) || t < 0 || !Number.isFinite(u) || u <= 0 || u > 1) return null;
+  const validU = allowZeroU ? (u >= 0 && u <= 1) : (u > 0 && u <= 1);
+  if (!Number.isFinite(t) || t < 0 || !Number.isFinite(u) || !validU) return null;
   const out = { t: Math.round(t), u: Number(u.toFixed(5)), r: Number.isFinite(r) && r >= 0 ? Math.round(r) : 0 };
   const c = Number(raw.c);
   if (Number.isFinite(c) && c > 0) out.c = roundUsd(c);
@@ -185,7 +186,7 @@ function sanitizeEntry(raw) {
     resetMinute: Number.isSafeInteger(raw.resetMinute) ? raw.resetMinute : null,
     midCycleReset,
     bounceVerified,
-    pendingBounce: sanitizeSample(raw.pendingBounce),
+    pendingBounce: sanitizeSample(raw.pendingBounce, { allowZeroU: true }),
     confirmedShift: raw.confirmedShift === true,
     shiftConfirm: sanitizeShiftConfirm(raw.shiftConfirm, 't'),
     costConfirmedShift: raw.costConfirmedShift === true,
@@ -273,10 +274,14 @@ function estimateSpace({
 
   const hasPrior = finitePos(prior);
   const standaloneReady = effUsed >= cfg.soloMinUsed || (effUsed >= cfg.coldMinUsed && effReqs >= cfg.coldMinReqs);
-  const warmReady = hasPrior && effUsed >= cfg.warmMinUsed && (effVal > 0 || slopeEst !== null);
+  // After a mid-cycle reset, anchorUsed itself carries up to ~1% quantization error,
+  // so sub-3% post-anchor deltas have huge relative variance. Hold the calibrated
+  // pre-reset prior until post-anchor usage reaches at least 3%.
+  const effectiveWarmMinUsed = midCycleReset ? Math.max(cfg.warmMinUsed, 0.03) : cfg.warmMinUsed;
+  const warmReady = hasPrior && effUsed >= effectiveWarmMinUsed && (effVal > 0 || slopeEst !== null);
 
   let estimatedFull = null;
-  if (obsEst !== null && (standaloneReady || warmReady)) {
+  if (obsEst !== null && (hasPrior ? warmReady : standaloneReady)) {
     if (!hasPrior) {
       estimatedFull = roundVal(obsEst);
     } else {
@@ -315,6 +320,10 @@ function estimateSpace({
         estimatedFull = roundVal(w * obsEst + (1 - w) * prior);
       }
     }
+  } else if (hasPrior) {
+    // Empirical Bayes limit as effUsed -> 0: carry forward the calibrated prior
+    // smoothly during post-reset / early-cycle warm-up instead of dropping to null.
+    estimatedFull = roundVal(prior);
   }
 
   // Safely update cross-cycle prior only when post-anchor cycle proves high confidence.
@@ -474,9 +483,51 @@ export class QuotaEstimator {
   estimate(accountKey, spec, count, { allowUpdate = true, recentUsdPerToken = null } = {}) {
     const usedFraction = typeof spec.remaining === 'number' ? Math.max(0, Math.min(1, 1 - spec.remaining)) : null;
     if (!count || !count.requests || spec.idle || usedFraction === null || usedFraction <= 0 || !finitePos(count.observedTokens)) {
+      const saved = accountKey ? this.accounts.get(accountKey)?.get(spec.id) : null;
+      const hasCost = finitePos(count?.observedCostUsd) && finitePos(count?.observedTokens);
+      // Pre-anchor a mid-cycle reset at the exact u=0 (100% idle) floor when the
+      // same resetMinute previously had >3% usage. Using pendingBounce keeps
+      // Issue #29 single-poll glitch protection intact and commits anchorUsed=0
+      // immediately on the first non-idle reading.
+      if (
+        allowUpdate && saved && count?.requests > 0 && finitePos(count.observedTokens) &&
+        usedFraction === 0 && saved.resetMinute !== null &&
+        Math.abs(saved.resetMinute - spec.resetMinute) <= RESET_SHIFT_MINUTES
+      ) {
+        const prevSample = saved.samples[saved.samples.length - 1] || null;
+        if (prevSample && prevSample.u > MID_CYCLE_BOUNCE_DELTA) {
+          const pricedTok = typeof count.pricedTokens === 'number' && Number.isFinite(count.pricedTokens)
+            ? count.pricedTokens
+            : (hasCost ? count.observedTokens : 0);
+          const idleCostEligible = hasCost && (pricedTok / count.observedTokens) >= COST_MIN_PRICED_COVERAGE;
+          const nextSnap = {
+            t: Math.round(count.observedTokens),
+            ...(idleCostEligible ? { c: roundUsd(count.observedCostUsd) } : {}),
+            u: 0,
+            r: Math.round(count.requests),
+          };
+          const pb = saved.pendingBounce;
+          if (!pb || pb.u !== 0 || nextSnap.t !== pb.t || nextSnap.r !== pb.r || nextSnap.c !== pb.c) {
+            saved.pendingBounce = nextSnap;
+            if (accountKey) this.scheduleSave();
+          }
+        }
+      }
+      const priorUsd = saved ? (saved.priorFullUsd ?? saved.priorBaseFullUsd) : null;
+      const priorTokens = saved ? (saved.priorFullTokens ?? saved.priorBaseFullTokens) : null;
+      const fallbackRate = finitePos(recentUsdPerToken)
+        ? recentUsdPerToken
+        : (hasCost ? count.observedCostUsd / count.observedTokens : null);
+      const estimatedFullUsd = finitePos(priorUsd) ? priorUsd : null;
+      const estimatedFullTokens = estimatedFullUsd !== null && finitePos(fallbackRate)
+        ? Math.round(estimatedFullUsd / fallbackRate)
+        : (finitePos(priorTokens) ? priorTokens : null);
       return {
         observedTokens: count?.observedTokens || 0,
-        estimatedFullTokens: null,
+        ...(hasCost ? { observedCostUsd: roundUsd(count.observedCostUsd) } : {}),
+        estimatedFullTokens,
+        ...(estimatedFullUsd !== null ? { estimatedFullUsd } : {}),
+        ...(saved?.midCycleReset ? { midCycleReset: true } : {}),
         requests: count?.requests || 0,
         usedFraction,
       };
@@ -536,12 +587,12 @@ export class QuotaEstimator {
       entry.anchorCostUsd = finitePos(anchor.c) ? roundUsd(anchor.c) : null;
       entry.anchorUsed = Number(anchor.u.toFixed(5));
       entry.anchorReqs = Math.round(anchor.r);
-      entry.samples = [{
+      entry.samples = entry.anchorUsed > 0 ? [{
         t: entry.anchorTokens,
         ...(entry.anchorCostUsd !== null ? { c: entry.anchorCostUsd } : {}),
         u: entry.anchorUsed,
         r: entry.anchorReqs,
-      }];
+      }] : [];
       mutated = true;
     };
     if (prevSample) {
@@ -700,7 +751,7 @@ export class QuotaEstimator {
       }
       if (finitePos(postRate) && finitePos(wholeRate)) {
         const rateRatio = postRate / wholeRate;
-        const majorRateShift = (rateRatio > RATE_SHIFT_HIGH || rateRatio < RATE_SHIFT_LOW) && effReqs >= cfg.coldMinReqs;
+        const majorRateShift = (rateRatio > RATE_SHIFT_HIGH || rateRatio < RATE_SHIFT_LOW) && effUsed >= 0.03 && effReqs >= cfg.coldMinReqs;
         const maturePostRate = effUsed >= cfg.rateMaturityUsed && effReqs >= cfg.priorUpdateMinReqs;
         if (majorRateShift || maturePostRate) {
           windowRate = postRate;
@@ -726,6 +777,7 @@ export class QuotaEstimator {
       ...(costEligible ? { observedCostUsd: roundUsd(count.observedCostUsd) } : {}),
       estimatedFullTokens,
       ...(estimatedFullUsd !== null ? { estimatedFullUsd } : {}),
+      ...(entry.midCycleReset ? { midCycleReset: true } : {}),
       requests: count.requests,
       usedFraction,
     };

@@ -309,8 +309,11 @@ export function quotaMetrics(response, now = Date.now()) {
   const fraction=value=>{
     // Proto JSON uses a number. Also accept decimal text from legacy adapters,
     // but never turn null, blanks, booleans or arrays into an exhausted quota.
+    // Mid-cycle quota resets/top-ups without resetting the window can briefly
+    // push remainingFraction slightly above 1.0 (or up to 2.0 on stacked grants);
+    // clamp (1, 2] to 1 while still rejecting bogus percentage-scale values (>2).
     if(typeof value!=='number'&&!(typeof value==='string'&&/^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(value)))return null;
-    const result=Number(value);return Number.isFinite(result)&&result>=0&&result<=1?result:null;
+    const result=Number(value);return Number.isFinite(result)&&result>=0&&result<=2?Math.min(1,result):null;
   };
   let groups=Array.isArray(root.groups)?root.groups.filter(object):[];
   if(!groups.length&&Array.isArray(root.buckets)){

@@ -159,7 +159,9 @@ function renderQuota(window, prefix, now = Date.now() + serverOffset) {
   const bucket = group?.windows?.[window];
   const remaining = language.quotaRemaining(bucket);
   $(`${prefix}-balance`).textContent = bucket?.disabled?t('unavailableQuota'):percent(remaining);
-  const forecast = language.quotaForecast(bucket, window, now);
+  const winKey = group?.id ? `${group.id}:${window}` : null;
+  const forecastWinUsage = winKey && !bucket?.disabled && bucket?.available ? snapshot?.usage?.quotaWindows?.[winKey] || null : null;
+  const forecast = language.quotaForecast(bucket, window, now, forecastWinUsage);
   const barBg = remaining !== null && remaining < .05 ? 'var(--pulse-danger)' : (remaining !== null && remaining < .2) || forecast?.willExhaust ? 'var(--pulse-warning)' : '';
   const fill = $(`${prefix}-fill`), projectedFill = $(`${prefix}-projected-fill`), track = $(`${prefix}-track`);
   // Solid fill is always the real balance; the hatched tail marks what the
@@ -659,7 +661,7 @@ function render() {
   if (panelSpot) {
     text('panel-group-name', group ? groupLabel(group) : '—');
     hidden('panel-active-group', !group);
-    const pace = group ? language.groupQuotaPace(group, now) : null;
+    const pace = group ? language.groupQuotaPace(group, now, snapshot?.usage?.quotaWindows || null) : null;
     const badge = $('panel-quota-pace');
     if (badge) {
       hidden('panel-quota-pace', !pace);

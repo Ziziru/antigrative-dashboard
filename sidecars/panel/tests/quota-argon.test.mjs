@@ -31,7 +31,12 @@ test('flat and nested fraction values retain true zero and reject coercion-shape
       if(nested)bucket.remaining={remainingFraction:value};else bucket.remainingFraction=value;
       assert.equal(quotaMetrics({groups:[argonGroup(bucket)]})[0].windows.weekly.remaining,Number(value));
     }
-    for(const value of [undefined,null,'',' ',false,true,[],{},NaN,Infinity,-.1,1.01,'0x1','not-a-number']){
+    for(const value of [1.01,'1.01',1.5,2]){
+      const bucket={...argonBucket};delete bucket.remainingFraction;
+      if(nested)bucket.remaining={remainingFraction:value};else bucket.remainingFraction=value;
+      assert.equal(quotaMetrics({groups:[argonGroup(bucket)]})[0].windows.weekly.remaining,1);
+    }
+    for(const value of [undefined,null,'',' ',false,true,[],{},NaN,Infinity,-.1,2.01,'0x1','not-a-number']){
       const bucket={...argonBucket};delete bucket.remainingFraction;
       if(nested)bucket.remaining={remainingFraction:value};else bucket.remainingFraction=value;
       assert.equal(quotaMetrics({groups:[argonGroup(bucket)]})[0].windows.weekly.remaining,null);

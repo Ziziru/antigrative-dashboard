@@ -18,7 +18,7 @@ const keys=['uncached','cacheRead','cacheWrite','output'];
 export function quotaModelFamily(value){
   const s=String(value||'');
   if(/(?:^|[^a-z])argon(?:$|[^a-z])/i.test(s))return 'gemini-argon';
-  if(/gemini|hydrogen|carbon|neon|orchestrator/i.test(s))return 'gemini';
+  if(/gemini|hydrogen|carbon|neon|helium|orchestrator/i.test(s))return 'gemini';
   if(/claude|sonnet|opus|haiku|anthropic|gpt|openai/i.test(s)||/(?:^|[^a-z0-9])o[134](?:$|[^a-z0-9])/i.test(s)||/^3p(?:$|[-_])/i.test(s))return '3p';
   return null;
 }
@@ -42,7 +42,7 @@ function buildQuotaWindowSpecs(groups){
       const endAt=typeof b.resetAt==='string'?Date.parse(b.resetAt):NaN;
       if(!Number.isFinite(endAt))continue;
       const dur=win==='5h'?18000000:604800000;
-      const remaining=typeof b.remaining==='number'&&Number.isFinite(b.remaining)&&b.remaining>=0&&b.remaining<=1?b.remaining:null;
+      const remaining=typeof b.remaining==='number'&&Number.isFinite(b.remaining)&&b.remaining>=0&&b.remaining<=2?Math.min(1,b.remaining):null;
       const idle=remaining!==null&&remaining>=1;
       specs.push({id:`${g.id}:${win}`,groupId:g.id,window:win,startAt:endAt-dur,endAt,resetMinute:Math.round(endAt/60000),remaining,idle});
     }

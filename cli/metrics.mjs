@@ -51,7 +51,7 @@ export function normalize(payload) {
     const reset = typeof value.reset_time === 'string' ? Date.parse(value.reset_time) : NaN;
     return {
       id: cleanText(key, 64), bucketId: knownQuotaIds.has(key) ? key : null, disabled: value.disabled === true,
-      remaining: value.disabled !== true && fraction !== null && fraction <= 1 ? fraction * 100 : null,
+      remaining: value.disabled !== true && fraction !== null && fraction <= 2 ? Math.min(1, fraction) * 100 : null,
       resetInSeconds: number(value.reset_in_seconds), resetTime: Number.isFinite(reset) ? reset : null,
     };
   }).filter(value => value.id);

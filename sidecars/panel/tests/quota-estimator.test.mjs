@@ -470,3 +470,124 @@ test('small post-anchor sample after genuine midCycleReset smooths short-term ra
   // USD full is ~$105; smoothed rate (~$0.553/M) keeps tokens near ~190M instead of inflating to >203M via raw $0.515/M
   assert.ok(res.estimatedFullTokens >= 184_000_000 && res.estimatedFullTokens <= 195_000_000, `expected smoothed ~190M, got ${res.estimatedFullTokens}`);
 });
+
+test('calibrated prior carries forward smoothly at 100% idle and during sub-1% post-reset warm-up', () => {
+  const est = new QuotaEstimator();
+  // Establish calibrated prior in cycle 1 ($350 USD / 700M tokens at $0.50/M)
+  est.estimate(ACCT, weeklySpec(0.60, 29920000), {
+    observedTokens: 280_000_000,
+    observedCostUsd: 140.0,
+    pricedTokens: 280_000_000,
+    requests: 200,
+  });
+  // Mid-cycle reset back to 100% (idle=true, remaining=1.0) with same resetMinute
+  const atIdle = est.estimate(ACCT, weeklySpec(1.0, 29920000), {
+    observedTokens: 280_000_000,
+    observedCostUsd: 140.0,
+    pricedTokens: 280_000_000,
+    requests: 200,
+  });
+  assert.equal(atIdle.estimatedFullUsd, 350);
+  assert.equal(atIdle.estimatedFullTokens, 700_000_000);
+
+  // Confirm mid-cycle reset at 0.15% -> 0.25% (effUsed = 0.10% < warmMinUsed 1%)
+  est.estimate(ACCT, weeklySpec(0.9985, 29920000), {
+    observedTokens: 281_000_000,
+    observedCostUsd: 140.5,
+    pricedTokens: 281_000_000,
+    requests: 205,
+  });
+  const warmSub1Pct = est.estimate(ACCT, weeklySpec(0.9975, 29920000), {
+    observedTokens: 281_700_000,
+    observedCostUsd: 140.85,
+    pricedTokens: 281_700_000,
+    requests: 210,
+  });
+  assert.equal(est.accounts.get(ACCT).get('gemini:weekly').midCycleReset, true);
+  assert.equal(warmSub1Pct.estimatedFullUsd, 350);
+  assert.equal(warmSub1Pct.estimatedFullTokens, 700_000_000);
+
+  // Even at 1.1% post-anchor burn with noisy quantization ($1.10 / 0.011 = $100) and cache-heavy rate ($0.28/M),
+  // hold the calibrated pre-reset prior ($350) until post-anchor usage reaches >=3%.
+  const noisy1Pct = est.estimate(ACCT, weeklySpec(0.9874, 29920000), {
+    observedTokens: 284_930_000,
+    observedCostUsd: 141.6,
+    pricedTokens: 284_930_000,
+    requests: 229,
+  });
+  assert.equal(noisy1Pct.estimatedFullUsd, 350);
+  assert.ok(noisy1Pct.estimatedFullTokens >= 690_000_000 && noisy1Pct.estimatedFullTokens <= 730_000_000, `got ${noisy1Pct.estimatedFullTokens}`);
+});
+
+test('mid-cycle reset to 100% pre-anchors at exact u=0, survives restart, and stays safe against 1-poll glitches', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ag-quota-idle-anchor-'));
+  try {
+    const est1 = new QuotaEstimator(dir);
+    // Active cycle reaches 40% ($140 / 280M -> $350 full)
+    est1.estimate(ACCT, weeklySpec(0.60, 29920000), {
+      observedTokens: 280_000_000,
+      observedCostUsd: 140.0,
+      pricedTokens: 280_000_000,
+      requests: 200,
+    });
+    // Case 1: Single-poll 100% glitch reverts next poll -> history intact, midCycleReset stays false
+    est1.estimate(ACCT, weeklySpec(1.0, 29920000), {
+      observedTokens: 280_000_000,
+      observedCostUsd: 140.0,
+      pricedTokens: 280_000_000,
+      requests: 200,
+    });
+    assert.equal(est1.accounts.get(ACCT).get('gemini:weekly').pendingBounce?.u, 0);
+    est1.estimate(ACCT, weeklySpec(0.595, 29920000), {
+      observedTokens: 283_500_000,
+      observedCostUsd: 141.75,
+      pricedTokens: 283_500_000,
+      requests: 204,
+    });
+    assert.equal(est1.accounts.get(ACCT).get('gemini:weekly').midCycleReset, false);
+    assert.equal(est1.accounts.get(ACCT).get('gemini:weekly').pendingBounce, null);
+
+    // Case 2: Genuine reset to 100% (same resetMinute), user burns a little while still >=100%, then restarts
+    est1.estimate(ACCT, weeklySpec(1.0, 29920000), {
+      observedTokens: 283_500_000,
+      observedCostUsd: 141.75,
+      pricedTokens: 283_500_000,
+      requests: 204,
+    });
+    est1.estimate(ACCT, weeklySpec(1.0, 29920000), {
+      observedTokens: 285_000_000,
+      observedCostUsd: 142.5,
+      pricedTokens: 285_000_000,
+      requests: 208,
+    });
+    await est1.flush();
+    est1.dispose();
+
+    // Reload from disk: pendingBounce with u=0 must survive sanitizeSample
+    const est2 = new QuotaEstimator(dir);
+    await est2.load();
+    const loadedEntry = est2.accounts.get(ACCT).get('gemini:weekly');
+    assert.equal(loadedEntry.pendingBounce?.u, 0);
+    assert.equal(loadedEntry.pendingBounce?.t, 285_000_000);
+    assert.equal(loadedEntry.pendingBounce?.c, 142.5);
+
+    // Very first reading below 100% (0.2% used) immediately commits anchorUsed=0 with exact floor
+    const firstDrop = est2.estimate(ACCT, weeklySpec(0.998, 29920000), {
+      observedTokens: 286_400_000,
+      observedCostUsd: 143.2,
+      pricedTokens: 286_400_000,
+      requests: 210,
+    });
+    assert.equal(loadedEntry.midCycleReset, true);
+    assert.equal(loadedEntry.anchorUsed, 0);
+    assert.equal(loadedEntry.anchorTokens, 285_000_000);
+    assert.equal(loadedEntry.anchorCostUsd, 142.5);
+    assert.equal(loadedEntry.samples.length, 1);
+    assert.equal(loadedEntry.samples[0].u, 0.002);
+    assert.equal(firstDrop.midCycleReset, true);
+    assert.equal(firstDrop.estimatedFullUsd, 350);
+    est2.dispose();
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

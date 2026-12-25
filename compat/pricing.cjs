@@ -19,20 +19,21 @@ module.exports = function createPricing() {
   const tierSuffix = /[\s-]+(extra[\s-]+high|xhigh|high|medium|med|low|minimal|thinking|max|tiered|orchestrator)$/i;
   const orchParen = /^orchestrator\s*\((.+)\)$/i;
   const orchPrefix = /^orchestrator[\s-]+(.+)$/i;
-  // Known published Gemini 4 codenames seed bare Orchestrator aliases even if only the
-  // Orchestrator entry appears in a slice. Any new codename (e.g. Gemini 4 Krypton or
-  // Gemini 5 Helix) is discovered dynamically from observed full names.
+  // Known published Gemini codenames seed bare Orchestrator and unversioned aliases even if
+  // only a subset appears in a slice. Any new codename (e.g. Gemini 4 Krypton, Gemini Krypton
+  // or Gemini 5 Helix) is discovered dynamically from observed full names.
   const geminiSeedAliases = new Map([
     ['argon', 'Gemini 4 Argon'],
     ['argon trial', 'Gemini 4 Argon Trial'],
     ['carbon', 'Gemini 4 Carbon'],
-    ['helium', 'Gemini 4 Helium'],
+    ['helium', 'Gemini Helium'],
     ['hydrogen', 'Gemini 4 Hydrogen'],
     ['neon', 'Gemini 4 Neon'],
   ]);
-  const geminiCodename = /^gemini[\s-]+(\d+(?:\.\d+)?)[\s-]+(.+)$/i;
-  const geminiVersionlessCodename = /^gemini[\s-]+(.+)$/i;
+  const geminiVersionedCodename = /^gemini[\s-]+(\d+(?:\.\d+)?)[\s-]+(.+)$/i;
+  const geminiUnversionedCodename = /^gemini[\s-]+([a-z].*)$/i;
   const geminiGenericTier = /^(?:pro|flash|ultra|nano|lite|mini|exp|experimental|preview|thinking|live)(?:[\s-].*)?$/i;
+  const stripGeminiPrefix = fn => fn.replace(/^Gemini\s+(?:\d+(?:\.\d+)?\s+)?/i, '');
 
   function formatModelBase(base) {
     let name = base.trim().replace(/\s+/g, ' ');
@@ -48,6 +49,13 @@ module.exports = function createPricing() {
     } else {
       name = name.replace(/(^|[\s-])(\d+)-(\d)(?=$|[\s-])/g, '$1$2.$3');
     }
+    name = name
+      .replace(/^gpt[\s-]+oss\b/i, 'GPT-OSS')
+      .replace(/^(GPT-OSS\s+\d+)b\b/i, '$1B')
+      .replace(/^gpt-(\d)/i, 'GPT $1')
+      .replace(/^(o\d+)-(pro|mini|nano)\b/i, (_, o, suffix) => `${o.toLowerCase()} ${suffix[0].toUpperCase()}${suffix.slice(1).toLowerCase()}`)
+      .replace(/^claude\s+(\d+(?:\.\d+)?)\s+(opus|sonnet|haiku)\b/i, (_, v, f) => `Claude ${f[0].toUpperCase()}${f.slice(1).toLowerCase()} ${v}`)
+      .replace(/\bflash[\s-]+lite\b/gi, 'Flash-Lite');
     return name;
   }
 
@@ -56,7 +64,7 @@ module.exports = function createPricing() {
     const input = String(raw || '').trim();
     const hit = parsedCache.get(input);
     if (hit) return hit;
-    let base = input.replace(/-n$/i, '').trim();
+    let base = input.replace(/(?:-20\d{6}|-n)+$/i, '').trim();
     const tiers = [];
     for (let i = 0; i < 3; i++) {
       let m = base.match(tierParen) || base.match(tierSuffix);
@@ -64,7 +72,7 @@ module.exports = function createPricing() {
         const rest = base.slice(0, m.index).trim();
         if (!rest) break;
         tiers.unshift(tierMap[m[1].toLowerCase().replace(/[\s-]+/g, ' ')] || m[1]);
-        base = rest;
+        base = rest.replace(/-20\d{6}$/, '').trim();
         continue;
       }
       m = base.match(orchParen) || base.match(orchPrefix);
@@ -78,20 +86,24 @@ module.exports = function createPricing() {
       break;
     }
     const fullName = formatModelBase(base);
-    let shortName = fullName, shortKey = null, hasPrefix = false;
-    const gm = fullName.match(geminiCodename);
-    const gmv = !gm ? fullName.match(geminiVersionlessCodename) : null;
+    let shortName = fullName, shortKey = null, hasPrefix = false, hasVersion = false;
+    const gm = fullName.match(geminiVersionedCodename);
     if (gm && /^[a-z]/i.test(gm[2]) && !geminiGenericTier.test(gm[2])) {
       shortName = gm[2];
       shortKey = shortName.toLowerCase();
       hasPrefix = true;
-    } else if (gmv && /^[a-z]/i.test(gmv[1]) && !geminiGenericTier.test(gmv[1])) {
-      shortName = gmv[1];
-      shortKey = shortName.toLowerCase();
+      hasVersion = true;
+    } else if (!gm) {
+      const um = fullName.match(geminiUnversionedCodename);
+      if (um && !geminiGenericTier.test(um[1])) {
+        shortName = um[1];
+        shortKey = shortName.toLowerCase();
+        hasPrefix = true;
+      }
     }
     const key = fullName.toLowerCase();
     const tier = tiers.join(' · ');
-    const parsed = { key, name: shortName, fullName, shortKey, hasPrefix, tier, hasDisplay: /[A-Z\s]/.test(base) };
+    const parsed = { key, name: shortName, fullName, shortKey, hasPrefix, hasVersion, tier, hasDisplay: /[A-Z\s]/.test(base) };
     if (parsedCache.size >= 2048) parsedCache.clear();
     parsedCache.set(input, parsed);
     return parsed;
@@ -100,7 +112,7 @@ module.exports = function createPricing() {
   function defaultShortAliases() {
     const shortAliases = new Map();
     for (const [sk, fn] of geminiSeedAliases) {
-      shortAliases.set(sk, { key: fn.toLowerCase(), name: fn.replace(/^Gemini\s+\d+(?:\.\d+)?\s+/i, ''), fullName: fn });
+      shortAliases.set(sk, { key: fn.toLowerCase(), name: stripGeminiPrefix(fn), fullName: fn });
     }
     return { shortAliases, ambiguousShorts: new Set() };
   }
@@ -108,22 +120,32 @@ module.exports = function createPricing() {
   const seedState = defaultShortAliases();
 
   function buildShortAliases(rawModels = []) {
-    const observed = new Map();
+    const observedVersioned = new Map();
+    const observedUnversioned = new Map();
     for (const raw of rawModels) {
       const p = parseModelBase(raw);
       if (!p.hasPrefix || !p.shortKey) continue;
-      const cur = observed.get(p.shortKey);
-      if (cur === undefined) observed.set(p.shortKey, { key: p.key, name: p.name, fullName: p.fullName });
-      else if (cur && cur.key !== p.key) observed.set(p.shortKey, null);
+      if (p.hasVersion) {
+        const cur = observedVersioned.get(p.shortKey);
+        if (cur === undefined) observedVersioned.set(p.shortKey, { key: p.key, name: p.name, fullName: p.fullName });
+        else if (cur && cur.key !== p.key) observedVersioned.set(p.shortKey, null);
+      } else if (!observedUnversioned.has(p.shortKey)) {
+        observedUnversioned.set(p.shortKey, { key: p.key, name: p.name, fullName: p.fullName });
+      }
     }
     const shortAliases = new Map();
     const ambiguousShorts = new Set();
     for (const [sk, fn] of geminiSeedAliases) {
-      if (!observed.has(sk)) {
-        shortAliases.set(sk, { key: fn.toLowerCase(), name: fn.replace(/^Gemini\s+\d+(?:\.\d+)?\s+/i, ''), fullName: fn });
+      if (!observedVersioned.has(sk)) {
+        shortAliases.set(sk, { key: fn.toLowerCase(), name: stripGeminiPrefix(fn), fullName: fn });
       }
     }
-    for (const [sk, info] of observed) {
+    for (const [sk, info] of observedUnversioned) {
+      if (!observedVersioned.has(sk) && !shortAliases.has(sk)) {
+        shortAliases.set(sk, info);
+      }
+    }
+    for (const [sk, info] of observedVersioned) {
       if (info) shortAliases.set(sk, info);
       else ambiguousShorts.add(sk);
     }
@@ -135,7 +157,11 @@ module.exports = function createPricing() {
     const shortAliases = aliases?.shortAliases || seedState.shortAliases;
     const ambiguousShorts = aliases?.ambiguousShorts || seedState.ambiguousShorts;
     if (!p.hasPrefix) {
-      const alias = shortAliases.get(p.shortKey || p.key);
+      const alias = shortAliases.get(p.key);
+      if (alias) return { ...p, key: alias.key, name: alias.name, fullName: alias.fullName };
+    } else if (!p.hasVersion && p.shortKey) {
+      if (ambiguousShorts.has(p.shortKey)) return { ...p, name: p.fullName };
+      const alias = shortAliases.get(p.shortKey);
       if (alias) return { ...p, key: alias.key, name: alias.name, fullName: alias.fullName };
     } else if (p.shortKey && ambiguousShorts.has(p.shortKey)) {
       return { ...p, name: p.fullName };

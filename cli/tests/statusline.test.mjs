@@ -79,7 +79,7 @@ test('zero, missing and malformed values remain distinct; compaction and model s
 test('quota reset never fabricates restored balances; unknown IDs retain identity', () => {
   const now = Date.parse('2026-10-10T00:00:00Z');
   const metrics = normalize({ quota: { 'unknown-future-bucket': { remaining_fraction: 0,
-    reset_time: '2026-10-09T00:00:00Z', reset_in_seconds: 100000 }, bad: { remaining_fraction: 2 } } });
+    reset_time: '2026-10-09T00:00:00Z', reset_in_seconds: 100000 }, bad: { remaining_fraction: 2.5 } } });
   assert.equal(countdown(metrics.quotas[0], now), '<1m');
   const text = render(metrics, { color: false, width: 150, now });
   assert.match(text, /unknown-future-bucket left\s+0%/); assert.match(text, /bad\s+left\s+--/);

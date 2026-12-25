@@ -38,13 +38,21 @@ test('overlapping tool execution is counted once, including tools without toolCa
   ]}});
   assert.equal(data.toolSeconds,6);
 });
-test('quota zero is real, omitted/invalid balances stay unknown, model groups stay distinct', () => {
+test('quota zero is real, mid-cycle overshoot clamps to 1, omitted/invalid balances stay unknown, model groups stay distinct', () => {
   const data = quotaMetrics({response:{groups:[
-    {displayName:'Gemini',buckets:[{bucketId:'gemini-5h',window:'5h',remainingFraction:0,resetTime:'2026-10-06T12:00:00Z'}]},
-    {displayName:'Claude',buckets:[{bucketId:'3p-weekly',window:'weekly',remainingFraction:1.5}]},
+    {displayName:'Gemini',buckets:[
+      {bucketId:'gemini-5h',window:'5h',remainingFraction:0,resetTime:'2026-10-06T12:00:00Z'},
+      {bucketId:'gemini-weekly',window:'weekly',remainingFraction:1.0024,resetTime:'2026-10-13T12:00:00Z'},
+    ]},
+    {displayName:'Claude',buckets:[
+      {bucketId:'3p-5h',window:'5h',remainingFraction:1.5},
+      {bucketId:'3p-weekly',window:'weekly',remainingFraction:2.5},
+    ]},
   ]}},Date.parse('2026-10-06T08:00:00Z'));
   assert.equal(data[0].id,'gemini'); assert.equal(data[0].windows['5h'].remaining,0);
-  assert.equal(data[0].windows.weekly.available,false); assert.equal(data[1].windows.weekly.remaining,null);
+  assert.equal(data[0].windows.weekly.remaining,1);
+  assert.equal(data[1].windows['5h'].remaining,1);
+  assert.equal(data[1].windows.weekly.remaining,null);
 });
 test('countdown reaches waiting state, never asserts that an expired balance has refilled', () => {
   const now = Date.parse('2026-10-06T08:00:00Z');

@@ -73,7 +73,8 @@ test('disabled and unknown quota never become spendable balances; exhausted rema
  const ui=createI18n('en');
  assert.equal(ui.quotaRemaining({available:true,remaining:0}),0);
  assert.equal(ui.quotaRemaining({available:true,disabled:true,remaining:1}),null);
- for(const remaining of [null,undefined,'1',NaN,-1,2])assert.equal(ui.quotaRemaining({available:true,remaining}),null);
+ assert.equal(ui.quotaRemaining({available:true,remaining:1.05}),1);
+ for(const remaining of [null,undefined,'1',NaN,-1,2.5])assert.equal(ui.quotaRemaining({available:true,remaining}),null);
 });
 
 test('quotaForecast and groupQuotaPace estimate depletion, pace deltas and warm-up across languages',()=>{
@@ -110,5 +111,16 @@ test('quotaForecast and groupQuotaPace estimate depletion, pace deltas and warm-
   assert.equal(ui.groupQuotaPace({id:'gemini',name:'Gemini',windows:{'5h':linear,weekly:warmup}},now).pace,'tight');
   assert.equal(ui.groupQuotaPace({id:'gemini',name:'Gemini',windows:{weekly:warmup}},now),null,'A window still warming up has no conclusion yet');
   assert.equal(ui.groupQuotaPace({id:'gemini',name:'Gemini',windows:{'5h':idle}},now).pace,'idle');
+  // Mid-cycle reset without resetting resetAt: remaining is 98.7% with 27.5% of week left,
+  // but cumulative observed cost ($166 / $349.07 = 47.6%) over 72.5% elapsed projects ~18% more burn (~80.7% left).
+  const midResetForecast=ui.quotaForecast(
+    {available:true,remaining:.987,resetAt:new Date(now+Math.round(weekMs*0.275)).toISOString()},
+    'weekly',
+    now,
+    {midCycleReset:true,observedCostUsd:166,estimatedFullUsd:349.07,observedTokens:381_000_000,estimatedFullTokens:803_500_000},
+  );
+  assert.equal(midResetForecast.forecastReady,true);
+  assert.ok(midResetForecast.projectedRemaining>=0.79&&midResetForecast.projectedRemaining<=0.82,`expected ~80.7% left, got ${midResetForecast.projectedRemaining}`);
+  assert.ok(midResetForecast.remaining-midResetForecast.projectedRemaining>0.15,'hatched tail should reflect historical burn rate');
  }
 });

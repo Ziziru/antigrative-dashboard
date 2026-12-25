@@ -587,11 +587,11 @@ test('pricing supports Antigravity 2.42+ versionless Gemini codenames and Gemini
   assert.equal(neonNew.tier, 'Medium');
 
   const helium = pricing.parseModelTier('Gemini Helium (High)');
-  assert.equal(helium.key, 'gemini 4 helium');
+  assert.equal(helium.key, 'gemini helium');
   assert.equal(helium.name, 'Helium');
   assert.equal(helium.tier, 'High');
   assert.equal(pricing.quotaFamily('Gemini Helium (High)'), 'gemini');
-  assert.equal(pricing.parseModelTier('Orchestrator (Helium)').key, 'gemini 4 helium');
+  assert.equal(pricing.parseModelTier('Orchestrator (Helium)').key, 'gemini helium');
 
   // Verify exact list prices on 2026-12-18 (1M uncached, 1M cacheRead, 1M output)
   const sample = { uncached: 1_000_000, cacheRead: 1_000_000, cacheWrite: 0, output: 1_000_000 };

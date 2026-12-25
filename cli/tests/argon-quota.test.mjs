@@ -32,7 +32,7 @@ test('official Argon weekly bucket is independent, active first, and does not hi
 });
 
 test('an Argon-only payload has one weekly row, including actual zero and unknown balances',()=>{
- for(const fraction of [0,undefined,null,'0.8',-1,2]){
+ for(const fraction of [0,undefined,null,'0.8',-1,2.5]){
   const input={model:{display_name:'Gemini 4 Argon (Medium)'},quota:{[argonId]:{remaining_fraction:fraction}}};
   const rows=plain(input).split('\n');assert.equal(rows.length,2);assert.doesNotMatch(rows[1],/5h/);
   assert.match(rows[1],fraction===0?/week 0% !/:/week --/);
